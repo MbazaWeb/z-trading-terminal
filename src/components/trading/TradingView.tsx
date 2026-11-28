@@ -53,8 +53,8 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
           direction={market.lastPriceDirection}
         />
 
-        <div className="mt-2 grid grid-cols-1 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="min-h-[420px]">
+        <div className="mt-2 grid items-start grid-cols-1 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="min-w-0">
             <CandlestickChart
               candles={market.candles}
               symbol={market.activeSymbol}
@@ -103,8 +103,7 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
             Z TERMINAL
           </span>
           <span>
-            Live market data from Binance public API. Broker trades via
-            MetaApi.cloud. Trades synced to Supabase when configured.
+            Public market preview from Binance. Broker execution requires separately verified broker data.
           </span>
           <span className="font-mono tabular-nums">v1.2.0 / live</span>
         </div>
