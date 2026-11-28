@@ -13,6 +13,30 @@ export function priceDecimals(price: number): number {
   return 6;
 }
 
+export function marketPriceDecimals(
+  price: number,
+  symbol: { id: string; assetClass: string; tickSize?: number },
+): number {
+  if (symbol.tickSize && symbol.tickSize > 0) {
+    const text = symbol.tickSize.toString().toLowerCase();
+    if (text.includes("e-")) {
+      return Number(text.split("e-")[1]);
+    }
+    return text.includes(".") ? text.split(".")[1].length : 0;
+  }
+  if (symbol.assetClass === "forex") {
+    return symbol.id.endsWith("JPY") ? 3 : 5;
+  }
+  return priceDecimals(price);
+}
+
+export function formatMarketPrice(
+  price: number,
+  symbol: { id: string; assetClass: string; tickSize?: number },
+): string {
+  return formatPrice(price, marketPriceDecimals(price, symbol));
+}
+
 export function formatPrice(price: number, decimals?: number): string {
   const d = decimals ?? priceDecimals(price);
   return price.toLocaleString("en-US", {
