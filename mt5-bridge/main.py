@@ -279,6 +279,59 @@ import json
 class SubmissionRequest(PreflightRequest):
     requestId: UUID
 
+_AUTH_LOCK = threading.RLock()
+_AUTH_CONN = None
+_AUTH_DSN = None
+
+
+@contextmanager
+def authorization_connection(dsn, *, warmup=False):
+    """Reuse a restricted session; never reconnect on the submission path."""
+    global _AUTH_CONN, _AUTH_DSN
+    import psycopg
+    with _AUTH_LOCK:
+        if _AUTH_CONN is not None and (_AUTH_CONN.closed or _AUTH_DSN != dsn):
+            _AUTH_CONN.close()
+            _AUTH_CONN = None
+        if _AUTH_CONN is None:
+            if not warmup:
+                raise RuntimeError("Authorization connection not warmed")
+            _AUTH_CONN = psycopg.connect(dsn, connect_timeout=30,
+                                         sslmode="verify-full", autocommit=True)
+            _AUTH_DSN = dsn
+        try:
+            with _AUTH_CONN.transaction():
+                with _AUTH_CONN.cursor() as cur:
+                    cur.execute("SET TRANSACTION READ ONLY")
+                    cur.execute("SET LOCAL statement_timeout = 2000")
+                    cur.execute("SELECT current_user")
+                    if cur.fetchone()[0] != "zt_bridge_reader":
+                        raise PermissionError("Unexpected database identity")
+                yield _AUTH_CONN
+        except PermissionError:
+            raise
+        except Exception:
+            _AUTH_CONN.close()
+            _AUTH_CONN = None
+            raise
+
+
+@app.post("/authorization/warmup", dependencies=[Depends(authenticate)])
+def warm_authorization():
+    dsn = os.getenv("MT5_AUTHORIZATION_DATABASE_URL", "").strip()
+    if not dsn:
+        raise HTTPException(503, "Reservation database not configured")
+    try:
+        with authorization_connection(dsn, warmup=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                if cur.fetchone()[0] != 1:
+                    raise RuntimeError("Authorization database unavailable")
+        return {"ok": True, "readOnly": True}
+    except Exception:
+        raise HTTPException(503, "Reservation verification unavailable") from None
+
+
 def verify_submission_authorization(order: SubmissionRequest, account_id: str):
     from reservation_authorization import verify_reservation
     dsn = os.getenv("MT5_AUTHORIZATION_DATABASE_URL", "").strip()
@@ -286,9 +339,7 @@ def verify_submission_authorization(order: SubmissionRequest, account_id: str):
     if not dsn or not owner:
         raise HTTPException(503, "Reservation database not configured")
     try:
-        import psycopg
-        with psycopg.connect(dsn, connect_timeout=3, sslmode="verify-full",
-                             options="-c statement_timeout=2000 -c default_transaction_read_only=on") as conn:
+        with authorization_connection(dsn) as conn:
             verify_reservation(conn, order.requestId, owner, account_id,
                                order.model_dump())
     except PermissionError:
