@@ -7,6 +7,7 @@ import { nativeRiskPlan } from "@/lib/execution/nativeRiskPlan";
 import { checkBridgeOrder, getBridgeAccountRisk } from "@/lib/mt5BridgeServer";
 import { validateBrokerEstimate } from "@/lib/execution/riskEngine";
 import { signalIdentity } from "@/lib/execution/signalIdentity";
+import { scanAdvisors } from "@/lib/agents/scanAdvisors";
 import { nativeConsensus } from "@/lib/agents/nativeConsensus";
 
 // Native strategies use closed prices without fabricated volume statistics.
@@ -22,11 +23,16 @@ export async function analyzeBrokerMarket(db: PrismaClient, session: SessionData
   }
   const native = {provider:"mt5" as const,symbol:market.symbol,observedAt:market.observedAt,
     candles:market.candles,volumeType:market.volumeType,quote:{kind:"bid_ask" as const,bid:market.bid,ask:market.ask}};
+  const advisors = await scanAdvisors(native);
+  const afterAdvisors = await getAIControls(db, session.userId);
+  if (!afterAdvisors.running || afterAdvisors.emergencyStop || afterAdvisors.revision !== current.revision) {
+    return { action: "HOLD" as const, reason: "AI controls changed", executable: false as const };
+  }
   const consensus = nativeConsensus(native,current.enabledAgentIds);
-  if(consensus.action==="HOLD") return {action:"HOLD" as const,reason:consensus.reason,consensus,executable:false as const};
+  if(consensus.action==="HOLD") return {action:"HOLD" as const,reason:consensus.reason,consensus,advisors,executable:false as const};
   const side=consensus.action==="BUY"?"buy":"sell";
   const plan=await nativeRiskPlan(native,side);
-  if(!plan.allowed)return {action:"HOLD" as const,reason:plan.reason,consensus,executable:false as const};
+  if(!plan.allowed)return {action:"HOLD" as const,reason:plan.reason,consensus,advisors,executable:false as const};
   const checked=await checkBridgeOrder({symbol,side,volume:plan.volume,stopLoss:plan.stopLoss,takeProfit:plan.takeProfit});
   const risk=await getBridgeAccountRisk();
   const costs=Number(process.env.AI_ESTIMATED_COSTS_PER_LOT)*plan.volume;
@@ -40,5 +46,5 @@ export async function analyzeBrokerMarket(db: PrismaClient, session: SessionData
   // Native bridge is demo-only. Never spend API credits.
   return { action: "HOLD" as const, advisoryAction: consensus.action,
     reason: "Local quantitative consensus; demo execution release pending",
-    analysisSource: "local" as const, consensus, plan, checked, candidate, executable: false as const };
+    analysisSource: "local" as const, consensus, advisors, plan, checked, candidate, executable: false as const };
 }
