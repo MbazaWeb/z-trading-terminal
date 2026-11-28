@@ -6,6 +6,7 @@ import { getAIControls } from "./controlStore";
 import { nativeRiskPlan } from "@/lib/execution/nativeRiskPlan";
 import { checkBridgeOrder, getBridgeAccountRisk } from "@/lib/mt5BridgeServer";
 import { validateBrokerEstimate } from "@/lib/execution/riskEngine";
+import { signalIdentity } from "@/lib/execution/signalIdentity";
 import { nativeConsensus } from "@/lib/agents/nativeConsensus";
 
 // Native strategies use closed prices without fabricated volume statistics.
@@ -32,8 +33,12 @@ export async function analyzeBrokerMarket(db: PrismaClient, session: SessionData
   if(checked.currency!==risk.currency||checked.entry!==plan.entry||!validateBrokerEstimate({margin:checked.margin,loss:checked.estimatedStopLoss,freeMargin:risk.freeMargin,riskBudget:Math.min(plan.riskBudget,risk.equity*0.02-risk.openRisk,Number(process.env.AI_DAILY_LOSS_LIMIT_ACCOUNT_CURRENCY)+Math.min(0,risk.dailyRealizedPnl)-risk.openRisk),costs})) return {action:"HOLD" as const,reason:"Broker risk changed",executable:false as const};
   const latest=await getAIControls(db,session.userId);
   if(!latest.running||latest.emergencyStop||latest.revision!==current.revision)return {action:"HOLD" as const,reason:"AI controls changed",executable:false as const};
+  if (!session.loginid || session.provider !== "metatrader") throw new Error("Broker identity missing");
+  const candleTime = market.candles[market.candles.length - 1].time;
+  const signalKey = signalIdentity({userId:session.userId,accountId:session.loginid,provider:"metatrader",symbol,candleTime});
+  const candidate = {signalKey,candleTime,controlsRevision:latest.revision,order:{symbol,side:side as "buy"|"sell",volume:plan.volume,stopLoss:plan.stopLoss,takeProfit:plan.takeProfit}};
   // Native bridge is demo-only. Never spend API credits.
   return { action: "HOLD" as const, advisoryAction: consensus.action,
     reason: "Local quantitative consensus; demo execution release pending",
-    analysisSource: "local" as const, consensus, plan, checked, executable: false as const };
+    analysisSource: "local" as const, consensus, plan, checked, candidate, executable: false as const };
 }
