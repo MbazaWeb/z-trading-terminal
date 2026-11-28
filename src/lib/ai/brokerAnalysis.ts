@@ -7,6 +7,7 @@ import { nativeRiskPlan } from "@/lib/execution/nativeRiskPlan";
 import { checkBridgeOrder, getBridgeAccountRisk } from "@/lib/mt5BridgeServer";
 import { validateBrokerEstimate } from "@/lib/execution/riskEngine";
 import { signalIdentity } from "@/lib/execution/signalIdentity";
+import { advisoryConsensus } from "@/lib/agents/advisoryConsensus";
 import { scanAdvisors } from "@/lib/agents/scanAdvisors";
 import { nativeConsensus } from "@/lib/agents/nativeConsensus";
 
@@ -23,12 +24,13 @@ export async function analyzeBrokerMarket(db: PrismaClient, session: SessionData
   }
   const native = {provider:"mt5" as const,symbol:market.symbol,observedAt:market.observedAt,
     candles:market.candles,volumeType:market.volumeType,quote:{kind:"bid_ask" as const,bid:market.bid,ask:market.ask}};
-  const advisors = await scanAdvisors(native);
+  const scans = await scanAdvisors(native);
   const afterAdvisors = await getAIControls(db, session.userId);
   if (!afterAdvisors.running || afterAdvisors.emergencyStop || afterAdvisors.revision !== current.revision) {
     return { action: "HOLD" as const, reason: "AI controls changed", executable: false as const };
   }
   const consensus = nativeConsensus(native,current.enabledAgentIds);
+  const advisors = {...scans, consensus: advisoryConsensus(consensus.candidates, scans.dayTrader.action, scans.kronos.status === "ready" ? scans.kronos.action as "BUY" | "SELL" | "HOLD" : null)};
   if(consensus.action==="HOLD") return {action:"HOLD" as const,reason:consensus.reason,consensus,advisors,executable:false as const};
   const side=consensus.action==="BUY"?"buy":"sell";
   const plan=await nativeRiskPlan(native,side);
