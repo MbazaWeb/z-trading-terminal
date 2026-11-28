@@ -23,7 +23,11 @@ export async function startWorker(signal: AbortSignal) {
       prepareAuthorization: async () => { await warmBridgeAuthorization(); },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
       onStatus: status => console.log(JSON.stringify({event:"worker-cycle",status})),
-      onError: () => console.error("Worker cycle failed or ownership lost")
+      onError: (error) => {
+        const message = error instanceof Error ? error.message : "Unknown error";
+        const safe = message.replace(/(?:postgres(?:ql)?|https?):\/\/[^\s"'<>]+/gi, "[redacted URL]");
+        console.error(JSON.stringify({event:"worker-cycle-error",name:error instanceof Error ? error.name : "Error",message:safe.slice(0,500)}));
+      }
     });
   } finally { await db.$disconnect(); }
 }
