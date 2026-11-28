@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { getBridgeAccount } from "@/lib/mt5BridgeServer";
+import { getBridgeAccount, warmBridgeAuthorization } from "@/lib/mt5BridgeServer";
 import { runWorkerService } from "./workerService";
 
 export async function startWorker(signal: AbortSignal) {
@@ -20,6 +20,7 @@ export async function startWorker(signal: AbortSignal) {
   try {
     await runWorkerService({
       db, signal, symbols,
+      prepareAuthorization: async () => { await warmBridgeAuthorization(); },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
       onStatus: status => console.log(JSON.stringify({event:"worker-cycle",status})),
       onError: () => console.error("Worker cycle failed or ownership lost")
