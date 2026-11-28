@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { RefreshCw, Loader2, AlertCircle } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   AlertDialog,
@@ -107,6 +108,7 @@ type SubmissionStatus =
   | { kind: "paper"; tradeId: string };
 
 export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProps) {
+  const [setupOpen, setSetupOpen] = useState(false);
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [priceInput, setPriceInput] = useState(() =>
     livePrice.toFixed(priceDecimals(livePrice)),
@@ -140,6 +142,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   const [appliedSymbolId, setAppliedSymbolId] = useState(symbol.id);
   if (appliedSymbolId !== symbol.id) {
     setAppliedSymbolId(symbol.id);
+    setSetupOpen(false);
     setPriceInput(livePrice.toFixed(decimals));
     setAmountInput("");
     setAnalysis(null);
@@ -174,6 +177,12 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
     }
     const amt = quoteToSpend / price;
     setAmountInput(amt.toFixed(symbol.kind === "crypto" ? 4 : 4));
+  }
+
+  function openSetup(direction: "buy" | "sell") {
+    setSide(direction);
+    setAnalysis(null);
+    setSetupOpen(true);
   }
 
   function handleAnalyze() {
@@ -489,7 +498,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
       <div className="grid grid-cols-2 gap-1 p-2">
         <button
           type="button"
-          onClick={() => setSide("buy")}
+          onClick={() => openSetup("buy")}
           className={cn(
             "rounded-md py-1.5 text-sm font-bold uppercase tracking-wider transition-all",
             isBuy
@@ -501,7 +510,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
         </button>
         <button
           type="button"
-          onClick={() => setSide("sell")}
+          onClick={() => openSetup("sell")}
           className={cn(
             "rounded-md py-1.5 text-sm font-bold uppercase tracking-wider transition-all",
             !isBuy
@@ -632,6 +641,38 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
           submissionKind={submission.kind}
         />
       </div>
+
+      <Dialog open={setupOpen} onOpenChange={setSetupOpen}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto border-[var(--panel-border)] bg-[#0d1117] sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle style={{color:sideColor}}>{side.toUpperCase()} {symbol.label} — Trade Setup</DialogTitle>
+            <DialogDescription>Review trade details, strategy and risk before confirming.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
+              <h3 className="text-sm font-semibold">Trade details</h3>
+              <p className="text-xs">Mode: {isAuthenticated ? tradingMode.toUpperCase() : "PAPER"} · Balance: {accountInfo?.balance ?? "Unavailable"} {accountInfo?.currency ?? "USD"}</p>
+              <label className="block text-xs">Indicative price ({symbol.quote})
+                <Input type="number" value={priceInput} onChange={e=>{setPriceInput(e.target.value);setAnalysis(null);}} />
+              </label>
+              <label className="block text-xs">Amount
+                <Input type="number" min="0" value={amountInput} onChange={e=>{setAmountInput(e.target.value);setAnalysis(null);}} />
+              </label>
+              <p className="text-xs">Indicative total: {formatPrice(total,2)} {symbol.quote}</p>
+            </div>
+            <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
+              <h3 className="text-sm font-semibold">Strategy & risk</h3>
+              <p className="text-xs">Configured risk per trade: {riskConfig.riskPerTrade}%</p>
+              <p className="text-xs">Public chart consensus: {consensus?.decision.toUpperCase() ?? "Unavailable"}</p>
+              <p className="text-xs text-muted-foreground">Public chart analysis is indicative, not a broker-verified risk check.</p>
+              <button type="button" className="w-full rounded-md border border-[var(--panel-border)] py-2 text-sm" onClick={handleAnalyze}>Analyze {side.toUpperCase()}</button>
+              {analysis && <><p className="text-xs">{analysis.entrySignal}</p><p className="text-xs">{analysis.riskCheck.reason}</p><p className="text-xs">Indicative stop loss: {formatPrice(analysis.riskCheck.stopLoss,decimals)} · Take profit: {formatPrice(analysis.riskCheck.takeProfit,decimals)}</p><p className="text-xs">{analysis.waitingFor}</p></>}
+            </div>
+            <p className="text-xs text-muted-foreground">{tradingMode !== "paper" ? "Broker execution from this card requires native broker price and risk verification. Not available yet." : "Paper orders are simulated."}</p>
+            <button type="button" disabled={!isAuthenticated || tradingMode!=="paper" || !analysis?.conditionsMet || !analysis.riskCheck.passed || amount<=0 || price<=0 || submission.kind==="submitting"} onClick={()=>{setSetupOpen(false);handleTradeNow();}} className="w-full rounded-md py-2 text-sm font-semibold disabled:opacity-40" style={{backgroundColor:sideColor,color:"#0a0e17"}}>Confirm {side.toUpperCase()}</button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Real trade confirmation dialog */}
       <AlertDialog open={confirmRealOpen} onOpenChange={setConfirmRealOpen}>
