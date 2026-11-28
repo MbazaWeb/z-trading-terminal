@@ -15,6 +15,59 @@ A professional Bloomberg/Binance-style market trading terminal built with Next.j
 - **Bot** — Autonomous trading bot driven by a serverless cron worker (`/api/cron/bot`). The browser only displays data fetched from `/api/mt5/positions`, `/api/bot/logs`, and `/api/bot/config`; all order placement, SL/TP monitoring, and reconciliation run server-side. Equity-based position sizing (uses the real account balance, not a hardcoded fallback), risk management, and broker reconciliation on every cycle.
 - **Reports** — Download daily/weekly PDF reports and trade history/agent performance CSV exports. Trade log uses broker-reported open/close timestamps (when available) to compute actual hold duration; falls back to "Estimated" labels for paper trades.
 
+## Markets
+
+Market data is provided through server-side adapters. `/api/markets/candles`,
+`/api/markets/ticker`, and `/api/markets/symbols` expose normalized data;
+provider identifiers and credentials are not included in the symbols response.
+The market-data routes require no login as requested, so restrict deployment
+access to your private/internal audience unless each provider license permits
+public display.
+
+| Asset class | Provider | Status / coverage |
+| --- | --- | --- |
+| Crypto | Binance Spot public API | Live; existing six-symbol catalogue |
+| Forex | MetaApi MT5 account | Live when configured and broker symbols are available |
+| Indices | MetaApi MT5 account | Broker-dependent; `US500` is a catalogue example |
+| Commodities | MetaApi MT5 account | Broker-dependent; `XAUUSD` is a catalogue example |
+| Stocks | Twelve Data | Live when licensed/configured; `AAPL` is currently catalogued |
+
+All non-crypto instruments are read-only: the buy/sell panel is disabled and
+the application adds no order-placement, SL/TP, or other broker-write path for
+them. Order-book and recent-trade feeds are currently Binance-only; the UI
+states when another provider does not supply those feeds.
+
+### Provider limits, caching, and licensing
+
+- Candle cache TTLs: 1m 15s, 5m 20s, 15m 30s, 1h 60s, 4h 120s, 1d 300s, 1w
+  600s. Binance and MetaApi tickers cache for 5s; Twelve Data tickers cache for
+  180s. Order books and recent trades cache for 2s. These are per-process
+  in-memory caches, not a distributed cache.
+- **Binance:** the adapter uses public Spot REST endpoints and no API key.
+  Binance applies request-weight/IP rate limits; responses are cached and
+  provider requests are concurrency-limited. See the [Spot API rate-limit
+  documentation](https://developers.binance.com/en/docs/products/spot/rest-api#limits).
+- **MetaApi:** data-only calls use the configured MT5 account's historical
+  candles and current symbol price. Availability and symbol names depend on
+  that account and its subscription; no MetaApi order method is used by these
+  adapters. MetaApi plan limits are account-specific and are not represented as
+  a universal free quota here. See the [historical candle API
+  docs](https://metaapi.cloud/docs/client/restApi/api/retrieveMarketData/readHistoricalCandles/).
+- **Twelve Data:** the Basic plan lists 8 API credits/minute and 800/day, but
+  its current pricing page describes Basic as internal *non-display* usage.
+  This terminal displays quotes, so use an account/license that explicitly
+  allows that internal display (the pricing page currently lists internal
+  display access on Grow), or leave `TWELVE_DATA_API_KEY` unset. Do not expose
+  this app publicly under a license that disallows external display or
+  redistribution. The key is read only on the server.
+  [Pricing](https://twelvedata.com/pricing) ·
+  [Terms](https://twelvedata.com/terms) ·
+  [API documentation](https://twelvedata.com/docs)
+
+The market-hours indicator follows 24/7, generic 24/5, and NYSE session
+windows; MetaApi symbols may have broker-specific holidays/sessions that this
+simple calendar cannot infer.
+
 ## Cron Bot Architecture (ZT-12)
 
 The bot is driven by a serverless cron endpoint at `/api/cron/bot` (configured in `vercel.json`). The browser no longer places orders or monitors positions — every cycle runs server-side:
@@ -49,7 +102,7 @@ Each agent has a `strategyVersion` label (e.g. `momentum-v1.2`) defined in `src/
 
 `src/lib/agents/performance.ts` — pure functions that compute `AgentPerformance` (win rate, profit factor, max drawdown, Sharpe ratio, avg hold time) from a list of closed trades attributed to one agent. Used by the AgentsView live panel and the backtest rollup.
 
-`src/lib/agents/backtest.ts` — replays an agent's analyzer over a sliding window of ~500 historical Binance candles. Simulates a single long/short position per agent (BUY opens a long; SELL closes it; vice versa for shorts; HOLD is a no-op). Returns the trade list, equity curve, and the performance rollup. The backtest is deterministic and side-effect free — it never places real orders.
+`src/lib/agents/backtest.ts` — replays an agent's analyzer over a sliding window of ~500 historical candles from the registered market provider. Simulates a single long/short position per agent (BUY opens a long; SELL closes it; vice versa for shorts; HOLD is a no-op). Closed market sessions produce HOLD signals. Returns the trade list, equity curve, and the performance rollup. The backtest is deterministic and never places real orders.
 
 The AgentsView's "Backtest" button hits `/api/agents/backtest?agentId=...&symbol=BTCUSDT&interval=15m` and renders the equity curve + metrics in a modal.
 
