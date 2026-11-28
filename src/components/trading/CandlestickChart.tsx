@@ -43,7 +43,7 @@ function useElementSize<T extends HTMLElement>() {
     const el = ref.current;
     if (!el) return;
     const update = () =>
-      setSize({ width: el.clientWidth, height: el.clientHeight });
+      setSize(prev => prev.width === el.clientWidth && prev.height === el.clientHeight ? prev : { width: el.clientWidth, height: el.clientHeight });
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
@@ -223,7 +223,7 @@ export function CandlestickChart({
     const labelCount = Math.min(7, count);
     const ticks: { time: number; x: number; label: string }[] = [];
     for (let i = 0; i < labelCount; i++) {
-      const idx = Math.floor((i * (count - 1)) / (labelCount - 1));
+      const idx = Math.floor((i * (count - 1)) / Math.max(1, labelCount - 1));
       ticks.push({
         time: candles[idx].time,
         x: candleX(idx),
@@ -265,7 +265,7 @@ export function CandlestickChart({
       : null;
 
   return (
-    <section className="flex h-full flex-col rounded-xl border border-[var(--panel-border)] bg-[#0d1117] animate-fade-in-up">
+    <section className="flex min-w-0 flex-col rounded-xl border border-[var(--panel-border)] bg-[#0d1117] animate-fade-in-up">
       {/* Chart toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--panel-border)] px-3 py-2">
         <div className="flex items-center gap-1.5">
@@ -352,7 +352,7 @@ export function CandlestickChart({
       {/* Chart canvas - flexes to fill available height */}
       <div
         ref={ref}
-        className="relative w-full min-h-[360px] flex-1 select-none overflow-hidden"
+        className="relative w-full h-[360px] sm:h-[440px] xl:h-[520px] shrink-0 select-none overflow-hidden"
       >
         {/* OHLC tooltip (top-left floating box) */}
         {hoveredCandle && (
@@ -436,7 +436,7 @@ export function CandlestickChart({
             width={width}
             height={height}
             viewBox={`0 0 ${width} ${height}`}
-            className="block"
+            className="absolute inset-0 block"
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
             role="img"
