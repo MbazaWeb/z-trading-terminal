@@ -5,7 +5,7 @@ import { getAIControls } from "./controlStore";
 import { assertWorkerLease } from "./workerLease";
 import { authorizeWorkerCandidate } from "@/lib/execution/workerAuthorization";
 import { executeReservedNativeDemo } from "@/lib/execution/submissionEngine";
-import { confirmRecoveredOrder } from "@/lib/execution/orderReservation";
+import { confirmRecoveredOrder, retireAbandonedReservations } from "@/lib/execution/orderReservation";
 import { reconcileBridgeDemoOrder } from "@/lib/mt5BridgeServer";
 import { analyzeBrokerMarket } from "./brokerAnalysis";
 
@@ -29,6 +29,9 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
   const accountId = session.loginid;
   if (!accountId) throw new Error("Worker account unavailable");
   const scope = {userId:session.userId,provider:"metatrader" as const,accountId};
+  if (!ownership) throw new Error("Worker ownership required");
+  await retireAbandonedReservations(db,scope,ownership);
+  await assertOwnership();
   const pending = await db.$queryRaw<{id:string;status:string}[]>`
     SELECT id,status FROM private.execution_reservations
     WHERE user_id=${scope.userId}::uuid AND provider=${scope.provider}
