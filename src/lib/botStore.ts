@@ -12,6 +12,7 @@
 // through the trade store.
 
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { toast } from "sonner";
 import { formatPrice } from "@/lib/format";
 
@@ -210,14 +211,14 @@ export const useBotStore = create<BotStoreState>((set, get) => ({
 // ---- Hooks -----------------------------------------------------------------
 
 export function useBot(): BotState {
-  return useBotStore((s) => ({
+  return useBotStore(useShallow((s) => ({
     running: s.running,
     startedAt: s.startedAt,
     positions: s.positions,
     log: s.log,
     config: s.config,
     tradesPlacedToday: s.tradesPlacedToday,
-  }));
+  })));
 }
 
 export function makePositionId(): string {
