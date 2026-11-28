@@ -41,3 +41,18 @@ export async function submitReservedDemoOrder(
   await transitionOrder(db, scope, id, "submitting", "unknown");
   return { id, status: "unknown" as const };
 }
+
+
+export async function executeReservedNativeDemo(
+  db: PrismaClient, scope: Scope, signalKey: string,
+  order: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number}
+) {
+  const {getBridgeAccount, checkBridgeOrder, submitBridgeDemoOrder} = await import("@/lib/mt5BridgeServer");
+  const account = await getBridgeAccount();
+  if (account.login !== scope.accountId || !account.tradeAllowed)
+    throw new Error("Broker account unavailable");
+  await checkBridgeOrder(order);
+  return submitReservedDemoOrder(db, scope, signalKey, async requestId => {
+    return submitBridgeDemoOrder({...order, requestId});
+  });
+}
