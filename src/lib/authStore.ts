@@ -360,16 +360,7 @@ export const useAuthStore = create<AuthState>()(
       syncFromServerSession: async () => {
         const server = await fetchServerSession();
         if (!server || !server.authenticated) {
-          // No server session — if the client thinks it's authenticated, log
-          // out (the cookie may have expired).
-          const state = get();
-          if (state.isAuthenticated && state.provider) {
-            // Only clear if we previously had a provider session — don't
-            // clobber paper mode (which intentionally has no server session).
-            if (state.tradingMode !== "paper") {
-              set({ ...DEFAULT_STATE });
-            }
-          }
+          set({ ...DEFAULT_STATE, _hasHydrated: true });
           return;
         }
         // Server session exists — reconcile client state.
@@ -404,7 +395,7 @@ export const useAuthStore = create<AuthState>()(
 
       logout: async () => {
         await postLogout();
-        set({ ...DEFAULT_STATE });
+        set({ ...DEFAULT_STATE, _hasHydrated: true });
         try {
           window.localStorage.removeItem("zt_auth");
         } catch {
@@ -425,23 +416,9 @@ export const useAuthStore = create<AuthState>()(
       // access token is intentionally NOT persisted — it lives only in the
       // server-side session cookie.
       partialize: ({
-        isAuthenticated,
-        provider,
-        accountType,
-        tradingMode,
-        accountInfo,
-        userId,
         pendingAccountType,
-      }: AuthState) => ({
-        isAuthenticated,
-        provider,
-        accountType,
-        tradingMode,
-        accountInfo,
-        userId,
-        pendingAccountType,
-        // accessToken is deliberately omitted.
-      }),
+      }: AuthState) => ({ pendingAccountType }),
+      merge: (persisted, current) => ({ ...current, pendingAccountType: (persisted as Partial<AuthState> | undefined)?.pendingAccountType ?? "demo" }),
     },
   ),
 );
