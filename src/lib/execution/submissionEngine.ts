@@ -4,7 +4,8 @@ import { getAIControls } from "@/lib/ai/controlStore";
 import { reserveWorkerOrder, transitionOrder } from "./orderReservation";
 
 type Scope = { userId: string; provider: "metatrader"; accountId: string };
-type WorkerFence = {instanceId:string;generation:string;controlsRevision:string};
+type OrderPayload = {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number};
+type WorkerFence = {instanceId:string;generation:string;controlsRevision:string;order:OrderPayload};
 type BrokerOutcome = { status: "confirmed"; brokerOrderId: string } | { status: "unknown" };
 // Transport must independently enforce demo account binding, protective orders,
 // fresh broker preflight, durable request identity and aggregate risk checks.
@@ -63,5 +64,5 @@ export async function executeReservedNativeDemo(
   await checkBridgeOrder(order);
   return submitReservedDemoOrder(db, scope, signalKey, async requestId => {
     return submitBridgeDemoOrder({...order, requestId});
-  }, authorize, fence);
+  }, authorize, fence ? {...fence,order} : undefined);
 }
