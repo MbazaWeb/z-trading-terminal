@@ -59,3 +59,34 @@ export async function reserveWorkerOrder(db: PrismaClient, scope: Scope, input: 
     return rows[0].id;
   });
 }
+
+
+// Internal recovery primitive: caller must verify broker evidence independently.
+export async function confirmRecoveredOrder(db: PrismaClient, scope: Scope, id: string, brokerOrderId: string) {
+  if (scope.provider !== "metatrader" || !scope.accountId.trim() ||
+      !/^[1-9][0-9]{0,19}$/.test(brokerOrderId)) throw new Error("Invalid recovery identity");
+  return db.$transaction(async tx => {
+    const lockKey = JSON.stringify([scope.provider,scope.accountId]);
+    await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey},0))) AS guard`;
+    const rows = await tx.$queryRaw<{status:string;broker_order_id:string|null}[]>`
+      SELECT status,broker_order_id FROM private.execution_reservations
+      WHERE id=${id}::uuid AND user_id=${scope.userId}::uuid
+        AND provider=${scope.provider} AND account_id=${scope.accountId} FOR UPDATE`;
+    if (rows.length !== 1) throw new Error("Recovery reservation unavailable");
+    const row = rows[0];
+    const duplicates = await tx.$queryRaw<{id:string}[]>`
+      SELECT id FROM private.execution_reservations
+      WHERE provider=${scope.provider} AND account_id=${scope.accountId}
+        AND broker_order_id=${brokerOrderId} AND id<>${id}::uuid LIMIT 1`;
+    if (duplicates.length) throw new Error("Broker order already assigned");
+    if (row.status === "confirmed" && row.broker_order_id === brokerOrderId) return;
+    if (!["submitting","unknown"].includes(row.status) || row.broker_order_id !== null)
+      throw new Error("Conflicting recovery state");
+    const count = await tx.$executeRaw`
+      UPDATE private.execution_reservations SET status='confirmed',broker_order_id=${brokerOrderId},updated_at=now()
+      WHERE id=${id}::uuid AND user_id=${scope.userId}::uuid
+        AND provider=${scope.provider} AND account_id=${scope.accountId}
+        AND status IN ('submitting','unknown') AND broker_order_id IS NULL`;
+    if (count !== 1) throw new Error("Recovery state changed");
+  });
+}
