@@ -542,3 +542,54 @@ def submit_demo_endpoint(order: SubmissionRequest):
         raise HTTPException(403, "Submission endpoint disabled")
     # An environment flag and shared key are not proof of a valid reservation.
     raise HTTPException(503, "Independent reservation verification not implemented")
+
+
+def authenticate_recovery(x_execution_key: str = Header(default="")):
+    key = os.getenv("MT5_EXECUTION_KEY", "").strip()
+    if len(key) < 32 or secrets.compare_digest(key.encode(), KEY.encode()):
+        raise HTTPException(503, "Independent recovery credential required")
+    if not secrets.compare_digest(x_execution_key.encode(), key.encode()):
+        raise HTTPException(403, "Recovery authorization required")
+    if os.getenv("REAL_TRADING_ENABLED") != "false":
+        raise HTTPException(403, "Demo recovery only")
+
+
+@app.post("/reconcile-demo", dependencies=[Depends(authenticate), Depends(authenticate_recovery)])
+def reconcile_demo(requestId: UUID):
+    from reservation_authorization import load_recovery_reservation
+    from reconciliation import verify_recovery_deal
+    from request_ledger import confirm_recovered_request
+    dsn = os.getenv("MT5_AUTHORIZATION_DATABASE_URL", "").strip()
+    owner = os.getenv("ZT_OWNER_USER_ID", "").strip()
+    setting = os.getenv("MT5_REQUEST_LEDGER_PATH", "")
+    ledger = Path(setting)
+    if not dsn or not owner or not setting or not ledger.is_absolute() or not ledger.is_file():
+        raise HTTPException(503, "Recovery configuration unavailable")
+    with broker() as account:
+        try:
+            with authorization_connection(dsn) as conn:
+                reservation = load_recovery_reservation(conn, requestId, owner, str(account.login))
+            order = reservation["order"]
+            now = datetime.now(timezone.utc)
+            start = reservation["createdAt"]
+            if start > now or now - start > timedelta(days=7):
+                return {"status": "unresolved"}
+            deals = mt5.history_deals_get(start, now)
+            result = verify_recovery_deal(str(requestId), deals,
+                expected_symbol=order["symbol"],
+                expected_type=mt5.DEAL_TYPE_BUY if order["side"] == "buy" else mt5.DEAL_TYPE_SELL,
+                expected_volume=order["volume"])
+            if result["status"] != "verified_candidate":
+                return {"status": "unresolved"}
+            broker_id = result["brokerOrderId"]
+            if reservation["brokerOrderId"] not in (None, broker_id):
+                return {"status": "unresolved"}
+            confirm_recovered_request(ledger, str(requestId),
+                                      f"{account.server}:{account.login}", broker_id)
+            return {"status": "confirmed", "requestId": str(requestId),
+                    "brokerOrderId": broker_id, "login": str(account.login),
+                    "server": account.server, "accountType": "demo"}
+        except PermissionError:
+            raise HTTPException(403, "Recovery reservation denied") from None
+        except Exception:
+            raise HTTPException(503, "Recovery evidence unavailable") from None
