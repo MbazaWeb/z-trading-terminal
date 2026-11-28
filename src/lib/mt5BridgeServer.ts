@@ -27,7 +27,7 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo",
+  path: "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string}
 ): Promise<T> {
@@ -57,7 +57,7 @@ export async function bridgeRequest<T>(
   if (path === "/submit-demo" && (!executionKey || executionKey.length < 32 || executionKey === key))
     throw new Error("Independent execution credential required");
   const response = await fetch(target, {
-    method: (path === "/order-check" || path === "/submit-demo") ? "POST" : "GET",
+    method: (path === "/order-check" || path === "/submit-demo" || path === "/authorization/warmup") ? "POST" : "GET",
     body: (path === "/order-check" || path === "/submit-demo") ? JSON.stringify(order) : undefined,
     headers: {
       "X-Bridge-Key": key,
@@ -67,7 +67,7 @@ export async function bridgeRequest<T>(
     },
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(10000)
+    signal: AbortSignal.timeout(path === "/authorization/warmup" ? 40000 : 10000)
   });
 
   if (!response.ok) {
@@ -188,4 +188,11 @@ export async function submitBridgeDemoOrder(order: {requestId:string;symbol:stri
     z.object({status:z.literal("confirmed"),brokerOrderId:z.string().regex(/^[1-9][0-9]*$/)}),
     z.object({status:z.literal("unknown")})
   ]).parse(await bridgeRequest<unknown>("/submit-demo",undefined,order));
+}
+
+export async function warmBridgeAuthorization() {
+  const {z} = await import("zod");
+  return z.object({ok:z.literal(true),readOnly:z.literal(true)}).parse(
+    await bridgeRequest<unknown>("/authorization/warmup")
+  );
 }
