@@ -90,3 +90,26 @@ export async function confirmRecoveredOrder(db: PrismaClient, scope: Scope, id: 
     if (count !== 1) throw new Error("Recovery state changed");
   });
 }
+
+
+// A reserved row has not entered transport. Only retire expired reservations
+// belonging to a superseded worker, under the current worker's lease lock.
+export async function retireAbandonedReservations(db: PrismaClient, scope: Scope,
+  ownership: {instanceId:string;generation:string}) {
+  if (scope.provider !== "metatrader" || !/^[1-9][0-9]{0,18}$/.test(ownership.generation))
+    throw new Error("Invalid recovery scope");
+  return db.$transaction(async tx => {
+    const lease = await tx.$queryRaw<{generation:bigint}[]>`
+      SELECT generation FROM private.worker_leases
+      WHERE user_id=${scope.userId}::uuid AND instance_id=${ownership.instanceId}::uuid
+        AND generation=${BigInt(ownership.generation)} AND expires_at>clock_timestamp()
+      FOR UPDATE`;
+    if (lease.length !== 1) throw new Error("Worker ownership lost");
+    return tx.$executeRaw`
+      UPDATE private.execution_reservations SET status='rejected',updated_at=now()
+      WHERE user_id=${scope.userId}::uuid AND provider=${scope.provider}
+        AND account_id=${scope.accountId} AND status='reserved'
+        AND broker_order_id IS NULL AND worker_generation<${lease[0].generation}
+        AND authorization_expires_at<=clock_timestamp()`;
+  });
+}
