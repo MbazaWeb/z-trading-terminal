@@ -9,7 +9,8 @@ type BrokerOutcome = { status: "confirmed"; brokerOrderId: string } | { status: 
 // fresh broker preflight, durable request identity and aggregate risk checks.
 export async function submitReservedDemoOrder(
   db: PrismaClient, scope: Scope, signalKey: string,
-  transport: (reservationId: string) => Promise<BrokerOutcome>
+  transport: (reservationId: string) => Promise<BrokerOutcome>,
+  authorize?: () => Promise<void>
 ) {
   if (process.env.REAL_TRADING_ENABLED !== "false" ||
       process.env.MT5_DEMO_EXECUTION !== "true" ||
@@ -17,6 +18,8 @@ export async function submitReservedDemoOrder(
       process.env.MT5_LOGIN !== scope.accountId) throw new Error("Demo execution disabled");
   const initial = await getAIControls(db, scope.userId);
   if (!initial.running || initial.emergencyStop) throw new Error("Strategy controller stopped");
+  if (!authorize) throw new Error("Execution authorization required");
+  await authorize();
   const id = await reserveOrder(db, scope, signalKey);
   const current = await getAIControls(db, scope.userId);
   if (!current.running || current.emergencyStop || current.revision !== initial.revision) {
@@ -30,6 +33,7 @@ export async function submitReservedDemoOrder(
     if (!final.running || final.emergencyStop || final.revision !== initial.revision) {
       throw new Error("Strategy controls changed before transport");
     }
+    await authorize();
     outcome = await transport(id);
   } catch {
     outcome = { status: "unknown" };
@@ -45,7 +49,8 @@ export async function submitReservedDemoOrder(
 
 export async function executeReservedNativeDemo(
   db: PrismaClient, scope: Scope, signalKey: string,
-  order: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number}
+  order: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number},
+  authorize?: () => Promise<void>
 ) {
   const {getBridgeAccount, checkBridgeOrder, submitBridgeDemoOrder} = await import("@/lib/mt5BridgeServer");
   const account = await getBridgeAccount();
@@ -54,5 +59,5 @@ export async function executeReservedNativeDemo(
   await checkBridgeOrder(order);
   return submitReservedDemoOrder(db, scope, signalKey, async requestId => {
     return submitBridgeDemoOrder({...order, requestId});
-  });
+  }, authorize);
 }
