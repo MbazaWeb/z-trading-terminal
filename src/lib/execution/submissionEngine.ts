@@ -26,6 +26,10 @@ export async function submitReservedDemoOrder(
   await transitionOrder(db, scope, id, "reserved", "submitting");
   let outcome: BrokerOutcome;
   try {
+    const final = await getAIControls(db, scope.userId);
+    if (!final.running || final.emergencyStop || final.revision !== initial.revision) {
+      throw new Error("Strategy controls changed before transport");
+    }
     outcome = await transport(id);
   } catch {
     outcome = { status: "unknown" };
