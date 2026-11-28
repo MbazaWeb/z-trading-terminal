@@ -24,15 +24,15 @@ export function OrderBook({ orderBook, symbol, lastPrice }: OrderBookProps) {
 
   // Asks are stored ascending (best ask first). Display reversed so the
   // best ask sits right above the spread row.
-  const asksDisplay = useMemo(() => asks.slice().reverse(), [asks]);
+  const asksDisplay = useMemo(() => asks.slice(0, 6).reverse(), [asks]);
 
   const lastUp = lastPrice >= orderBook.midPrice;
 
   return (
-    <section className="flex flex-col rounded-xl border border-[var(--panel-border)] bg-[#0d1117] animate-fade-in-up">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--panel-border)] bg-[#0d1117] animate-fade-in-up">
       <div className="flex items-center justify-between border-b border-[var(--panel-border)] px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
-          Order Book
+          Order Book · Top 6
         </h2>
         <span className="text-[11px] text-muted-foreground">
           {symbol.label}
@@ -47,7 +47,7 @@ export function OrderBook({ orderBook, symbol, lastPrice }: OrderBookProps) {
       </div>
 
       {/* Asks */}
-      <div className="flex flex-col justify-end">
+      <div className="flex max-h-[144px] flex-col justify-end overflow-y-auto">
         {asksDisplay.map((row, i) => {
           const depthPct = (row.total / maxTotal) * 100;
           return (
@@ -102,8 +102,8 @@ export function OrderBook({ orderBook, symbol, lastPrice }: OrderBookProps) {
       </div>
 
       {/* Bids */}
-      <div className="flex flex-col">
-        {bids.map((row, i) => {
+      <div className="flex max-h-[144px] flex-col overflow-y-auto">
+        {bids.slice(0, 6).map((row, i) => {
           const depthPct = (row.total / maxTotal) * 100;
           return (
             <div
