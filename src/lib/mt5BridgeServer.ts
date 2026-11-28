@@ -53,11 +53,15 @@ export async function bridgeRequest<T>(
     if (!symbol || !/^[A-Za-z0-9._-]{1,32}$/.test(symbol)) throw new Error("Invalid symbol");
     target.searchParams.set("symbol", symbol);
   }
+  const executionKey = path === "/submit-demo" ? process.env.MT5_EXECUTION_KEY?.trim() : undefined;
+  if (path === "/submit-demo" && (!executionKey || executionKey.length < 32 || executionKey === key))
+    throw new Error("Independent execution credential required");
   const response = await fetch(target, {
     method: (path === "/order-check" || path === "/submit-demo") ? "POST" : "GET",
     body: (path === "/order-check" || path === "/submit-demo") ? JSON.stringify(order) : undefined,
     headers: {
       "X-Bridge-Key": key,
+      ...(executionKey ? {"X-Execution-Key": executionKey} : {}),
       "Accept": "application/json",
       "Content-Type": "application/json"
     },
