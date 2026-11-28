@@ -441,3 +441,13 @@ def verified_account():
                 "currency": account.currency, "balance": account.balance,
                 "equity": account.equity, "freeMargin": account.margin_free,
                 "tradeAllowed": bool(account.trade_allowed), "executable": False}
+
+
+def authenticate_execution(x_execution_key: str = Header(default="")):
+    key = os.getenv("MT5_EXECUTION_KEY", "").strip()
+    if len(key) < 32 or secrets.compare_digest(key.encode(), KEY.encode()):
+        raise HTTPException(503, "Independent execution credential required")
+    if not secrets.compare_digest(x_execution_key.encode(), key.encode()):
+        raise HTTPException(403, "Execution authorization required")
+    if os.getenv("MT5_DEMO_EXECUTION") != "true" or os.getenv("REAL_TRADING_ENABLED") != "false":
+        raise HTTPException(403, "Execution release disabled")
