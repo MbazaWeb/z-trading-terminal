@@ -28,3 +28,29 @@ export async function transitionOrder(db: PrismaClient, scope: Scope, id: string
     AND account_id=${scope.accountId} AND status=${from}`;
   if (count !== 1) throw new Error("Order state changed or unavailable");
 }
+
+export async function reserveWorkerOrder(db: PrismaClient, scope: Scope, input: {
+  signalKey:string; instanceId:string; generation:string; controlsRevision:string;
+}) {
+  if (scope.provider !== "metatrader" || !scope.accountId.trim() ||
+      !/^[a-f0-9]{64}$/.test(input.signalKey) ||
+      !/^[1-9][0-9]{0,18}$/.test(input.generation) ||
+      !/^[0-9]{1,18}$/.test(input.controlsRevision))
+    throw new Error("Invalid worker reservation");
+  const id = randomUUID();
+  return db.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{id:string}[]>`
+      INSERT INTO private.execution_reservations(id,user_id,provider,account_id,signal_key)
+      SELECT ${id}::uuid,l.user_id,${scope.provider},${scope.accountId},${input.signalKey}
+      FROM private.worker_leases l
+      JOIN private.ai_controls c ON c.user_id=l.user_id
+      WHERE l.user_id=${scope.userId}::uuid AND l.instance_id=${input.instanceId}::uuid
+        AND l.generation=${BigInt(input.generation)} AND l.expires_at>clock_timestamp()
+        AND c.running AND NOT c.emergency_stop AND c.revision=${BigInt(input.controlsRevision)}
+        AND c.enabled_agent_ids @> ARRAY['risk','stopLoss','stopWin']::text[]
+      FOR UPDATE OF l,c
+      ON CONFLICT DO NOTHING RETURNING id`;
+    if (rows.length !== 1) throw new Error("Worker authorization lost or duplicate reservation");
+    return rows[0].id;
+  });
+}
