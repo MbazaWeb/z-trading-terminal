@@ -59,7 +59,7 @@ export async function runWorkerService(options: {
           abort.abort();
           throw error;
         }
-        const result = await runWorkerCycle(options.db, options.session, options.symbols);
+        const result = await runWorkerCycle(options.db, options.session, options.symbols, {instanceId:instance,generation:epoch,signal:abort.signal});
         if (!abort.signal.aborted) options.onStatus(result);
       }
     });
