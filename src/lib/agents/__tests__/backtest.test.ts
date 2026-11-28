@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+vi.mock("server-only", () => ({}));
 import { backtestStrategy } from "../backtest";
 import type { Candle } from "@/components/trading/types";
 
@@ -84,6 +85,22 @@ describe("backtestStrategy", () => {
     expect(Array.isArray(result.equity)).toBe(true);
     expect(typeof result.performance.totalTrades).toBe("number");
     expect(typeof result.performance.winRate).toBe("number");
+  });
+
+  it("does not simulate entries while the selected market is closed", async () => {
+    const candles = buildUptrendCandles(120);
+    const saturdayOpen = Date.UTC(2026, 2, 7, 17);
+    candles.forEach((candle, index) => {
+      candle.time = saturdayOpen + index * 60_000;
+    });
+
+    const result = await backtestStrategy(
+      "momentum",
+      "EURUSD",
+      "1m",
+      candles,
+    );
+    expect(result.trades).toEqual([]);
   });
 
   it("equity curve starts at 0 and equals the sum of trade pnl at the end", async () => {

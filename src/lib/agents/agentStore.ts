@@ -555,6 +555,18 @@ export const useAgentStore = create<AgentStoreState>((set, get) => ({
     const now = Date.now();
 
     const signals: AgentSignal[] = state.agents.map((agent) => {
+      if (ticker.marketOpen === false) {
+        return {
+          agentId: agent.id,
+          agentName: agent.name,
+          action: "hold",
+          confidence: 0,
+          reasoning: "MARKET_CLOSED",
+          reasonCode: "MARKET_CLOSED",
+          indicators: [],
+          timestamp: now,
+        };
+      }
       if (agent.status === "paused") {
         return {
           agentId: agent.id,

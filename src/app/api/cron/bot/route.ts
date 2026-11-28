@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
-import { fetchCandles, fetchTicker, SYMBOLS } from "@/lib/binance";
+import { fetchMarketCandles, fetchMarketTicker } from "@/lib/markets/service";
 import { evaluateConsensus } from "@/lib/agents/consensus";
 import { runAllAgentsAnalysis } from "@/lib/agents/registry";
 import type { AgentSignal } from "@/lib/agents/types";
 import { computePositionProfit, STRATEGY_CONFIG } from "@/lib/strategy";
+import { getSymbol } from "@/lib/markets/registry";
+import type { TickerStats } from "@/components/trading/types";
 
 /**
  * GET /api/cron/bot
@@ -69,6 +71,24 @@ export async function GET(request: Request) {
     const botRunning = process.env.BOT_RUNNING === "true";
     const activeSymbol = process.env.BOT_DEFAULT_SYMBOL ?? "PAXGUSDT";
 
+    let symbolInfo;
+    try {
+      symbolInfo = getSymbol(activeSymbol);
+    } catch (error) {
+      summary.errors.push(
+        error instanceof Error ? error.message : `Unknown symbol: ${activeSymbol}`,
+      );
+      summary.durationMs = Date.now() - startedAt;
+      return NextResponse.json(summary, { status: 400 });
+    }
+    if (symbolInfo.assetClass !== "crypto") {
+      const message = `BOT_DEFAULT_SYMBOL must be crypto; rejecting ${activeSymbol} (${symbolInfo.assetClass})`;
+      console.error(message);
+      summary.errors.push(message);
+      summary.durationMs = Date.now() - startedAt;
+      return NextResponse.json(summary, { status: 400 });
+    }
+
     if (!botRunning) {
       summary.status = "bot_stopped";
       summary.durationMs = Date.now() - startedAt;
@@ -78,19 +98,23 @@ export async function GET(request: Request) {
     summary.botRunning = true;
     summary.symbol = activeSymbol;
 
-    // Verify the symbol exists in our catalogue
-    const symbolInfo = SYMBOLS.find((s) => s.id === activeSymbol);
-    if (!symbolInfo) {
-      summary.errors.push(`Unknown symbol: ${activeSymbol}`);
-      summary.durationMs = Date.now() - startedAt;
-      return NextResponse.json(summary, { status: 400 });
-    }
-
     // 4. Fetch Binance candles (server-side — works in serverless)
-    const [candles, ticker] = await Promise.all([
-      fetchCandles(activeSymbol, "1m", 150),
-      fetchTicker(activeSymbol),
+    const [candles, rawTicker] = await Promise.all([
+      fetchMarketCandles(activeSymbol, "1m", 150),
+      fetchMarketTicker(activeSymbol),
     ]);
+    const open24h = rawTicker.open24h ?? rawTicker.lastPrice;
+    const ticker: TickerStats = {
+      lastPrice: rawTicker.lastPrice,
+      open24h,
+      changeAbs: rawTicker.lastPrice - open24h,
+      changePercent: rawTicker.changePct24h ?? 0,
+      high24h: rawTicker.high24h ?? rawTicker.lastPrice,
+      low24h: rawTicker.low24h ?? rawTicker.lastPrice,
+      volume24h: rawTicker.volume24h ?? 0,
+      volumeBase24h: rawTicker.volumeBase24h ?? 0,
+      marketOpen: rawTicker.marketOpen,
+    };
 
     if (candles.length < 30) {
       summary.errors.push("Insufficient candle data");

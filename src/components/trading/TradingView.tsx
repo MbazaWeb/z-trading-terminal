@@ -22,7 +22,7 @@ interface TradingViewProps {
 /**
  * Trading view — renders the live chart, order book, trade panel (with agent
  * consensus integration), and recent-trades bottom panel. All data comes from
- * the shared `useMarketData` hook (real Binance API).
+ * the shared `useMarketData` hook and server-side market provider routes.
  */
 export function TradingView({ market, viewOnly }: TradingViewProps) {
   const [chartType, setChartType] = useState<ChartType>("candles");
@@ -42,6 +42,7 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
         symbols={market.symbols}
         activeSymbol={market.activeSymbol}
         livePrice={market.livePrice}
+        activeMarketOpen={market.stats.marketOpen}
         onSelectSymbol={market.selectSymbol}
       />
 
@@ -104,7 +105,7 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
             Z TERMINAL
           </span>
           <span>
-            Public market preview from Binance. Broker execution requires separately verified broker data.
+            Multi-market data preview. Non-crypto markets are read-only.
           </span>
           <span className="font-mono tabular-nums">v1.2.0 / live</span>
         </div>

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { cn } from "@/lib/utils";
-import { formatPrice, priceDecimals } from "./useMarketData";
+import { formatPrice, marketPriceDecimals } from "@/lib/format";
 import type { OrderBook as OrderBookType, SymbolInfo } from "./types";
 
 interface OrderBookProps {
@@ -13,7 +13,7 @@ interface OrderBookProps {
 
 export function OrderBook({ orderBook, symbol, lastPrice }: OrderBookProps) {
   const { asks, bids, spread, spreadPercent } = orderBook;
-  const decimals = priceDecimals(lastPrice);
+  const decimals = marketPriceDecimals(lastPrice, symbol);
 
   // Cumulative max across both sides for depth-bar normalization.
   const maxTotal = useMemo(() => {
@@ -48,6 +48,11 @@ export function OrderBook({ orderBook, symbol, lastPrice }: OrderBookProps) {
 
       {/* Asks */}
       <div className="flex max-h-[144px] flex-col justify-end overflow-y-auto">
+        {symbol.assetClass !== "crypto" && (
+          <div className="px-3 py-5 text-center text-xs text-muted-foreground">
+            Order book data is not provided for this read-only market.
+          </div>
+        )}
         {asksDisplay.map((row, i) => {
           const depthPct = (row.total / maxTotal) * 100;
           return (
@@ -93,12 +98,18 @@ export function OrderBook({ orderBook, symbol, lastPrice }: OrderBookProps) {
             {lastUp ? "^" : "v"}
           </span>
         </div>
-        <div className="flex flex-col items-end leading-none">
-          <span className="text-[10px] text-muted-foreground">Spread</span>
-          <span className="font-mono text-[11px] tabular-nums text-foreground/80">
-            {formatPrice(spread, decimals)} ({spreadPercent.toFixed(3)}%)
+        {symbol.assetClass === "crypto" ? (
+          <div className="flex flex-col items-end leading-none">
+            <span className="text-[10px] text-muted-foreground">Spread</span>
+            <span className="font-mono text-[11px] tabular-nums text-foreground/80">
+              {formatPrice(spread, decimals)} ({spreadPercent.toFixed(3)}%)
+            </span>
+          </div>
+        ) : (
+          <span className="text-[10px] text-muted-foreground">
+            Quote only · no order book
           </span>
-        </div>
+        )}
       </div>
 
       {/* Bids */}

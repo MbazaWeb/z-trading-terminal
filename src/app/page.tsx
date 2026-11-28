@@ -234,6 +234,7 @@ export default function Page() {
         activeSymbolId={market.activeSymbol.id}
         livePrice={market.livePrice}
         activeChangePercent={market.stats.changePercent}
+        activeMarketOpen={market.stats.marketOpen}
         onSelectSymbol={market.selectSymbol}
       />
 

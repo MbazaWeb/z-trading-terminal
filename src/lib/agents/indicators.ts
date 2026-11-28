@@ -161,6 +161,23 @@ export function volumeSpike(candles: Candle[], lookback = 20): boolean {
 }
 
 /**
+ * Volume-weighted average price over the supplied candles. Returns null when
+ * the feed has no traded volume (common for some FX and index feeds).
+ */
+export function vwap(candles: Candle[]): number | null {
+  let weightedPrice = 0;
+  let totalVolume = 0;
+  for (const candle of candles) {
+    if (!Number.isFinite(candle.volume) || candle.volume <= 0) continue;
+    const typicalPrice = (candle.high + candle.low + candle.close) / 3;
+    if (!Number.isFinite(typicalPrice)) continue;
+    weightedPrice += typicalPrice * candle.volume;
+    totalVolume += candle.volume;
+  }
+  return totalVolume > 0 ? weightedPrice / totalVolume : null;
+}
+
+/**
  * Rolling high / low over the last `period` candles.
  */
 export function rollingHighLow(

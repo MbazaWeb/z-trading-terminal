@@ -260,6 +260,18 @@ export function runAgentAnalysis(
 ): AgentSignal | null {
   const entry = getAgentById(agentId);
   if (!entry) return null;
+  if (ticker.marketOpen === false) {
+    return {
+      agentId: entry.id,
+      agentName: entry.name,
+      action: "hold",
+      confidence: 0,
+      reasoning: "MARKET_CLOSED",
+      reasonCode: "MARKET_CLOSED",
+      indicators: [],
+      timestamp: Date.now(),
+    };
+  }
   const stub = makeAgentStub(entry, confidenceOverride);
   return entry.analyzer(stub, candles, ticker);
 }
@@ -275,6 +287,18 @@ export function runAllAgentsAnalysis(
   candles: Candle[],
   ticker: TickerStats,
 ): AgentSignal[] {
+  if (ticker.marketOpen === false) {
+    return AGENT_REGISTRY.map((entry) => ({
+      agentId: entry.id,
+      agentName: entry.name,
+      action: "hold",
+      confidence: 0,
+      reasoning: "MARKET_CLOSED",
+      reasonCode: "MARKET_CLOSED",
+      indicators: [],
+      timestamp: Date.now(),
+    }));
+  }
   const signals: AgentSignal[] = [];
   for (const entry of AGENT_REGISTRY) {
     try {

@@ -8,8 +8,8 @@ import {
   fetchRecentTrades,
   fetchTicker,
   findSymbol,
-  SYMBOLS as BINANCE_SYMBOLS,
 } from "@/lib/binance";
+import { PUBLIC_SYMBOLS } from "@/lib/markets/public-registry";
 import {
   formatAmount,
   formatCompact,
@@ -26,16 +26,7 @@ import type {
   Trade,
 } from "./types";
 
-// ---- Static symbol catalogue (re-exported for back-compat) -----------------
-
-export const SYMBOLS: SymbolInfo[] = BINANCE_SYMBOLS.map((s) => ({
-  id: s.id,
-  label: s.label,
-  base: s.base,
-  quote: s.quote,
-  kind: "crypto",
-  name: s.name,
-}));
+export const SYMBOLS: SymbolInfo[] = PUBLIC_SYMBOLS;
 
 export const TIMEFRAMES: Timeframe[] = [
   "1m",
@@ -86,7 +77,7 @@ export interface MarketState {
   setTimeframe: (tf: Timeframe) => void;
   /** True while the initial fetch is in flight. */
   loading: boolean;
-  /** Last error message from the Binance API (null when healthy). */
+  /** Last error message from the market data API (null when healthy). */
   error: string | null;
 }
 
@@ -126,6 +117,11 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         base: fallback.base,
         quote: fallback.quote,
         kind: "crypto" as const,
+        displayName: fallback.label,
+        assetClass: "crypto" as const,
+        readOnly: true as const,
+        quoteCurrency: fallback.quote,
+        baseCurrency: fallback.base,
         name: fallback.name,
       };
     },
@@ -147,8 +143,8 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
   // extra render cycle.
   const prevPriceRef = useRef(0);
 
-  // Initial + on-symbol/timeframe-change load: fetch candles, ticker, order
-  // book, and recent trades in parallel.
+  // Non-crypto providers supply candles and tickers only; the optional
+  // Binance order book and recent-trade feeds remain crypto-only.
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -159,8 +155,12 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         const [c, t, ob, rt] = await Promise.all([
           fetchCandles(activeSymbol.id, timeframe, 150),
           fetchTicker(activeSymbol.id),
-          fetchOrderBook(activeSymbol.id, 20),
-          fetchRecentTrades(activeSymbol.id, 30),
+          activeSymbol.assetClass === "crypto"
+            ? fetchOrderBook(activeSymbol.id, 20)
+            : Promise.resolve(EMPTY_ORDER_BOOK),
+          activeSymbol.assetClass === "crypto"
+            ? fetchRecentTrades(activeSymbol.id, 30)
+            : Promise.resolve([] as Trade[]),
         ]);
         if (cancelled) return;
         setCandles(c);
@@ -175,7 +175,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         const msg = e instanceof Error ? e.message : String(e);
         if (!cancelled) {
           setError(msg);
-          toast.error("Failed to load market data from Binance", {
+          toast.error("Failed to load market data", {
             description: msg,
           });
         }
@@ -220,10 +220,11 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
       }
     }, 5000);
     return () => clearInterval(id);
-  }, [activeSymbol.id]);
+  }, [activeSymbol.id, activeSymbol.assetClass]);
 
   // Poll order book every 3s.
   useEffect(() => {
+    if (activeSymbol.assetClass !== "crypto") return;
     const id = setInterval(async () => {
       try {
         const ob = await fetchOrderBook(activeSymbol.id, 20);
@@ -233,10 +234,11 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
       }
     }, 3000);
     return () => clearInterval(id);
-  }, [activeSymbol.id]);
+  }, [activeSymbol.id, activeSymbol.assetClass]);
 
   // Poll recent trades every 6s.
   useEffect(() => {
+    if (activeSymbol.assetClass !== "crypto") return;
     const id = setInterval(async () => {
       try {
         const rt = await fetchRecentTrades(activeSymbol.id, 30);
@@ -246,7 +248,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
       }
     }, 6000);
     return () => clearInterval(id);
-  }, [activeSymbol.id]);
+  }, [activeSymbol.id, activeSymbol.assetClass]);
 
   const selectSymbol = useCallback((id: string) => {
     setActiveSymbolId(id);

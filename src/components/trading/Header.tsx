@@ -18,16 +18,19 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { formatPrice } from "@/lib/format";
-import { getMarketStatus } from "@/lib/binance";
+import { formatMarketPrice } from "@/lib/format";
+import { isSymbolMarketOpen } from "@/lib/markets/hours";
+import type { AssetClass } from "@/lib/markets/types";
 import type { SymbolInfo } from "./types";
 
+type AssetFilter = "all" | AssetClass;
 type MarketFilter = "all" | "open" | "closed";
 
 interface HeaderProps {
   symbols: SymbolInfo[];
   activeSymbol: SymbolInfo;
   livePrice: number;
+  activeMarketOpen?: boolean;
   onSelectSymbol: (id: string) => void;
 }
 
@@ -80,10 +83,13 @@ export function Header({
   symbols,
   activeSymbol,
   livePrice,
+  activeMarketOpen,
   onSelectSymbol,
 }: HeaderProps) {
   const now = useWallClock();
+  const marketNow = now ?? new Date(0);
   const [filter, setFilter] = useState<MarketFilter>("all");
+  const [assetFilter, setAssetFilter] = useState<AssetFilter>("all");
 
   const utcString =
     now == null
@@ -102,17 +108,34 @@ export function Header({
   const enriched = useMemo(
     () =>
       symbols.map((s) => {
-        const status = getMarketStatus(s);
+        const status = {
+          open:
+            s.id === activeSymbol.id && activeMarketOpen !== undefined
+              ? activeMarketOpen
+              : isSymbolMarketOpen(s, marketNow),
+          label: s.assetClass === "crypto"
+            ? "24/7"
+            : (s.id === activeSymbol.id && activeMarketOpen !== undefined
+                ? activeMarketOpen
+                : isSymbolMarketOpen(s, marketNow))
+              ? "OPEN"
+              : "Market closed",
+        };
         return { symbol: s, status };
       }),
-    [symbols],
+    [symbols, marketNow, activeSymbol.id, activeMarketOpen],
   );
 
   const filtered = useMemo(() => {
-    if (filter === "open") return enriched.filter((e) => e.status.open);
-    if (filter === "closed") return enriched.filter((e) => !e.status.open);
-    return enriched;
-  }, [enriched, filter]);
+    return enriched.filter((entry) => {
+      const matchesStatus =
+        filter === "all" ||
+        (filter === "open" ? entry.status.open : !entry.status.open);
+      const matchesClass =
+        assetFilter === "all" || entry.symbol.assetClass === assetFilter;
+      return matchesStatus && matchesClass;
+    });
+  }, [enriched, filter, assetFilter]);
 
   const openCount = enriched.filter((e) => e.status.open).length;
   const closedCount = enriched.length - openCount;
@@ -152,11 +175,22 @@ export function Header({
               <Search className="size-3.5 text-muted-foreground" />
               <span className="flex items-center gap-2">
                 <span className="font-mono text-sm font-semibold">
-                  {activeSymbol.label}
+                  {activeSymbol.displayName}
+                </span>
+                <span className="hidden text-[9px] font-semibold uppercase tracking-wider text-muted-foreground sm:inline">
+                  {activeSymbol.assetClass}
                 </span>
                 <span className="hidden text-xs text-muted-foreground sm:inline">
                   / {activeSymbol.name}
                 </span>
+                {activeSymbol.assetClass !== "crypto" && (
+                  <span
+                    title="This market is available for read-only data only."
+                    className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-300"
+                  >
+                    Read-only
+                  </span>
+                )}
               </span>
               <ChevronDown className="ml-auto size-4 text-muted-foreground" />
             </Button>
@@ -186,8 +220,27 @@ export function Header({
               </span>
             </div>
 
-            {/* Filter pills */}
-            <div className="flex items-center gap-1 px-2 py-1.5">
+            {/* Asset-class filter */}
+            <div className="flex flex-wrap items-center gap-1 px-2 py-1.5">
+              {(
+                [
+                  ["all", "All"],
+                  ["crypto", "Crypto"],
+                  ["forex", "Forex"],
+                  ["index", "Indices"],
+                  ["commodity", "Commodities"],
+                  ["stock", "Stocks"],
+                ] as const
+              ).map(([value, label]) => (
+                <FilterPill
+                  key={value}
+                  label={label}
+                  active={assetFilter === value}
+                  onClick={() => setAssetFilter(value)}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-1 px-2 py-1">
               <FilterPill
                 label="All"
                 active={filter === "all"}
@@ -234,7 +287,7 @@ export function Header({
                         aria-hidden="true"
                       />
                       <span className="font-mono text-sm font-semibold">
-                        {s.label}
+                        {s.displayName}
                       </span>
                       <span className="text-[11px] text-muted-foreground">
                         {s.name}
@@ -283,7 +336,9 @@ export function Header({
         </Button>
         <div className="hidden items-center gap-1 rounded-md border border-[var(--panel-border)] bg-[#0d1117] px-2 py-1.5 text-[11px] text-muted-foreground lg:flex">
           <Activity className="size-3.5 text-[var(--bull)]" />
-          <span className="font-mono tabular-nums">{formatPrice(livePrice)}</span>
+          <span className="font-mono tabular-nums">
+            {formatMarketPrice(livePrice, activeSymbol)}
+          </span>
         </div>
       </div>
     </header>

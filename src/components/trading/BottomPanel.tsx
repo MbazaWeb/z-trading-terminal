@@ -8,11 +8,7 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import {
-  SYMBOLS,
-  formatPrice,
-  priceDecimals,
-} from "./useMarketData";
+import { formatMarketPrice } from "@/lib/format";
 import type { SymbolInfo, Trade } from "./types";
 
 interface BottomPanelProps {
@@ -80,7 +76,10 @@ export function BottomPanel({
           <div className="max-h-64 overflow-y-auto px-1 pb-2">
             {trades.length === 0 && (
               <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-                Waiting for trades...
+                {symbols.find((s) => s.id === activeSymbolId)?.assetClass ===
+                "crypto"
+                  ? "Waiting for trades..."
+                  : "Recent trades are not available for this read-only market."}
               </div>
             )}
             {trades.map((t) => {
@@ -98,7 +97,10 @@ export function BottomPanel({
                       isBuy ? "text-[var(--bull)]" : "text-[var(--bear)]",
                     )}
                   >
-                    {formatPrice(t.price)}
+                    {formatMarketPrice(
+                      t.price,
+                      symbols.find((s) => s.id === activeSymbolId) ?? symbols[0],
+                    )}
                   </span>
                   <span className="text-right font-mono tabular-nums text-foreground/80">
                     {t.amount.toFixed(4)}
@@ -148,11 +150,11 @@ export function BottomPanel({
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono tabular-nums">
                         {p.price > 0
-                          ? formatPrice(p.price, priceDecimals(p.price))
+                          ? formatMarketPrice(p.price, p.symbol)
                           : "--"}
                       </td>
                       <td className="px-3 py-1.5 text-right text-[11px] text-muted-foreground">
-                        {p.symbol.kind === "crypto" ? "Crypto" : "Stock"}
+                        {p.symbol.assetClass}
                       </td>
                     </tr>
                   );

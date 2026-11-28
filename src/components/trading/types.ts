@@ -1,13 +1,7 @@
-export type AssetKind = "crypto";
+import type { SymbolInfo } from "@/lib/markets/public-registry";
 
-export interface SymbolInfo {
-  id: string; // Binance symbol, e.g. "BTCUSDT"
-  label: string; // e.g. "BTC/USDT"
-  base: string; // e.g. "BTC"
-  quote: string; // e.g. "USDT"
-  kind: AssetKind;
-  name: string; // e.g. "Bitcoin"
-}
+export type AssetKind = "crypto" | "forex" | "index" | "commodity" | "stock";
+export type { SymbolInfo };
 
 export type Timeframe = "1m" | "5m" | "15m" | "1H" | "4H" | "1D" | "1W";
 
@@ -51,6 +45,7 @@ export interface TickerStats {
   low24h: number;
   volume24h: number; // quote currency (USDT)
   volumeBase24h: number; // base asset
+  marketOpen?: boolean;
 }
 
 export type ChartType = "candles" | "line" | "area";

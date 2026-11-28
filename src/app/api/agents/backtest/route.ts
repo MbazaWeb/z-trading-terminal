@@ -9,7 +9,7 @@ import { getAgentById } from "@/lib/agents/registry";
 /**
  * GET /api/agents/backtest?agentId=momentum&symbol=BTCUSDT&interval=15m
  *
- * Runs a backtest for the given agent on historical Binance candles and
+ * Runs a backtest for the given agent on historical market-provider candles and
  * returns the simulated trade list, equity curve, and performance rollup
  * (win rate, profit factor, max drawdown, Sharpe ratio).
  *
@@ -19,8 +19,8 @@ import { getAgentById } from "@/lib/agents/registry";
  *
  * Query params:
  *   agentId:  string (required) — one of the AGENT_REGISTRY ids.
- *   symbol:   string (default "BTCUSDT") — Binance symbol.
- *   interval: string (default "15m") — Binance kline interval.
+ *   symbol:   string (default "BTCUSDT") — canonical market symbol.
+ *   interval: string (default "15m") — market candle interval.
  *   limit:    number (default 500, max 1000) — number of historical candles.
  *   notional: number (default 100) — simulated notional per trade in USD.
  *

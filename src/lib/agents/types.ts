@@ -23,6 +23,7 @@ export interface AgentSignal {
   action: AgentAction;
   confidence: number; // 0-100
   reasoning: string;
+  reasonCode?: "MARKET_CLOSED";
   indicators: AgentIndicator[];
   timestamp: number;
 }

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import {
   formatCompact,
   formatPrice,
-  priceDecimals,
+  marketPriceDecimals,
 } from "@/lib/format";
 import type { Candle, SymbolInfo, TickerStats } from "./types";
 
@@ -110,7 +110,7 @@ export function StatsStrip({
   direction,
 }: StatsStripProps) {
   const up = stats.changePercent >= 0;
-  const decimals = priceDecimals(stats.lastPrice);
+  const decimals = marketPriceDecimals(stats.lastPrice, symbol);
 
   const sparkValues = useMemo(
     () => candles.slice(-24).map((c) => c.close),
@@ -199,7 +199,9 @@ export function StatsStrip({
         <span className="font-mono text-base font-semibold tabular-nums">
           {formatPrice(stats.open24h, decimals)}
         </span>
-        <span className="text-[11px] text-muted-foreground">Binance spot</span>
+        <span className="text-[11px] text-muted-foreground">
+          {symbol.assetClass === "crypto" ? "Crypto market" : symbol.assetClass}
+        </span>
       </StatCard>
 
       {/* Bid / Ask approximation (from last price) */}

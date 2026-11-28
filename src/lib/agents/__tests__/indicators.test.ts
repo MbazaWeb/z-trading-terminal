@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sma, smaSeries, rsi, ema, bollingerBands, atr, volumeSpike } from "../indicators";
+import { sma, smaSeries, rsi, ema, bollingerBands, atr, volumeSpike, vwap } from "../indicators";
 import type { Candle } from "@/components/trading/types";
 
 function makeCandle(close: number, high?: number, low?: number, volume = 100): Candle {
@@ -130,5 +130,22 @@ describe("volumeSpike", () => {
       candles.push(makeCandle(100, 101, 99, 100));
     }
     expect(volumeSpike(candles, 20)).toBe(false);
+  });
+
+  it("returns false and null VWAP when all candle volumes are zero", () => {
+    const candles = [
+      makeCandle(100, 101, 99, 0),
+      makeCandle(102, 103, 101, 0),
+    ];
+    expect(volumeSpike(candles, 20)).toBe(false);
+    expect(vwap(candles)).toBeNull();
+  });
+
+  it("excludes zero-volume candles when calculating VWAP", () => {
+    const candles = [
+      makeCandle(100, 101, 99, 1),
+      makeCandle(1000, 1001, 999, 0),
+    ];
+    expect(vwap(candles)).toBe(100);
   });
 });

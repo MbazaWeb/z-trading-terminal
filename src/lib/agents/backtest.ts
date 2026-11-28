@@ -1,8 +1,8 @@
 // Strategy backtesting on historical candle data.
 //
-// Given an agent id, a Binance symbol + interval, and (optionally) a set of
+// Given an agent id, a canonical market symbol + interval, and (optionally) a set of
 // historical candles, this module:
-//   1. Fetches ~500 historical candles from Binance (when not supplied).
+//   1. Fetches ~500 historical candles from the registered provider (when not supplied).
 //   2. Walks a sliding window of `WINDOW_SIZE` candles across the series.
 //   3. For each window position, runs the agent's analyzer on the window.
 //   4. Simulates a single long/short position per agent:
@@ -19,12 +19,14 @@
 // Binance fetch). It is safe to run server-side from the /api/agents/backtest
 // route and from the cron worker (e.g. to A/B-test a new strategy version).
 //
-// IMPORTANT: the backtest does NOT place real orders and does NOT touch the
-// broker. It is a read-only historical replay.
+// IMPORTANT: the backtest does NOT place real orders. Closed market sessions
+// produce HOLD signals and are excluded from simulated entries.
 
-import { fetchCandles } from "@/lib/binance";
+import { fetchMarketCandles } from "@/lib/markets/service";
+import { getSymbol } from "@/lib/markets/registry";
+import { isSymbolMarketOpen } from "@/lib/markets/hours";
 import type { Candle, TickerStats } from "@/components/trading/types";
-import { getAgentById, makeAgentStub } from "./registry";
+import { getAgentById, runAgentAnalysis } from "./registry";
 import { calculatePerformance, type PerformanceTrade } from "./performance";
 import type { AgentPerformance, AgentSignal } from "./types";
 
@@ -32,7 +34,7 @@ import type { AgentPerformance, AgentSignal } from "./types";
 const DEFAULT_WINDOW_SIZE = 50;
 /** Default notional (USD) per simulated trade. */
 const DEFAULT_NOTIONAL = 100;
-/** Default candle limit fetched from Binance when none are supplied. */
+/** Default candle limit fetched from the market provider when none are supplied. */
 const DEFAULT_CANDLE_LIMIT = 500;
 
 export interface BacktestTrade {
@@ -70,7 +72,7 @@ interface OpenSimPosition {
   openTimeMs: number;
 }
 
-function buildTicker(candles: Candle[]): TickerStats {
+function buildTicker(candles: Candle[], marketOpen = true): TickerStats {
   if (candles.length === 0) {
     return {
       lastPrice: 0,
@@ -81,6 +83,7 @@ function buildTicker(candles: Candle[]): TickerStats {
       low24h: 0,
       volume24h: 0,
       volumeBase24h: 0,
+      marketOpen,
     };
   }
   const last = candles[candles.length - 1];
@@ -106,6 +109,7 @@ function buildTicker(candles: Candle[]): TickerStats {
     low24h: low,
     volume24h: lastPrice * volumeBase,
     volumeBase24h: volumeBase,
+    marketOpen,
   };
 }
 
@@ -113,8 +117,8 @@ function buildTicker(candles: Candle[]): TickerStats {
  * Run a backtest for the given agent over historical candles.
  *
  * @param agentId  The agent registry id (e.g. "momentum").
- * @param symbol   Binance symbol (e.g. "BTCUSDT").
- * @param interval Binance kline interval (e.g. "15m").
+ * @param symbol   Canonical market symbol (e.g. "BTCUSDT" or "EURUSD").
+ * @param interval Market candle interval (e.g. "15m").
  * @param candles  Optional pre-fetched candle series. When omitted the function
  *                 fetches `DEFAULT_CANDLE_LIMIT` candles from Binance.
  * @param options  Optional overrides for window size + per-trade notional.
@@ -138,7 +142,9 @@ export async function backtestStrategy(
     options?.candleLimit ?? DEFAULT_CANDLE_LIMIT,
   );
 
-  const series = candles ?? (await fetchCandles(symbol, interval, candleLimit));
+  const marketSymbol = getSymbol(symbol);
+  const series =
+    candles ?? (await fetchMarketCandles(symbol, interval, candleLimit));
   if (series.length < windowSize + 5) {
     throw new Error(
       `Backtest requires at least ${windowSize + 5} candles, got ${series.length}.`,
@@ -151,16 +157,17 @@ export async function backtestStrategy(
   let open: OpenSimPosition | null = null;
   let tradeCounter = 0;
 
-  const agentStub = makeAgentStub(entry);
-
   for (let i = windowSize; i < series.length; i++) {
     const window = series.slice(0, i + 1);
     const candle = window[window.length - 1];
-    const ticker = buildTicker(window);
+    const ticker = buildTicker(
+      window,
+      isSymbolMarketOpen(marketSymbol, new Date(candle.time)),
+    );
 
     let signal: AgentSignal | null = null;
     try {
-      signal = entry.analyzer(agentStub, window, ticker);
+      signal = runAgentAnalysis(agentId, window, ticker);
     } catch {
       // An analyzer throwing on a malformed window should not abort the whole
       // backtest — skip this step.

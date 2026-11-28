@@ -16,7 +16,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { formatPrice, priceDecimals } from "@/lib/format";
+import { formatPrice, marketPriceDecimals } from "@/lib/format";
 import type { Candle, SymbolInfo, TickerStats } from "./types";
 import {
   useTradeStore,
@@ -113,7 +113,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   const [setupOpen, setSetupOpen] = useState(false);
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [priceInput, setPriceInput] = useState(() =>
-    livePrice.toFixed(priceDecimals(livePrice)),
+    livePrice.toFixed(marketPriceDecimals(livePrice, symbol)),
   );
   const [amountInput, setAmountInput] = useState("");
   const [analysis, setAnalysis] = useState<StrategyAnalysis | null>(null);
@@ -121,7 +121,10 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   const [confirmRealOpen, setConfirmRealOpen] = useState(false);
   const [pendingRealSubmit, setPendingRealSubmit] = useState<null | (() => void)>(null);
 
-  const decimals = priceDecimals(livePrice);
+  const decimals = marketPriceDecimals(livePrice, symbol);
+  const isReadOnlyMarket = symbol.assetClass !== "crypto";
+  const readOnlyMessage =
+    "This market is read-only. Orders and paper trades are disabled.";
 
   // Stores
   const addTrade = useTradeStore((s) => s.addTrade);
@@ -165,6 +168,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   const sideColor = isBuy ? "var(--bull)" : "var(--bear)";
 
   function handlePercent(pct: number) {
+    if (isReadOnlyMarket) return;
     const bal = accountInfo?.balance;
     if (bal == null || bal <= 0) {
       toast.error("Balance unavailable", {
@@ -178,7 +182,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
       return;
     }
     const amt = quoteToSpend / price;
-    setAmountInput(amt.toFixed(symbol.kind === "crypto" ? 4 : 4));
+    setAmountInput(amt.toFixed(4));
   }
 
   useEffect(()=>{
@@ -195,12 +199,14 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   },[setupOpen,tradingMode,symbol.id,symbol.label,side]);
 
   function openSetup(direction: "buy" | "sell") {
+    if (isReadOnlyMarket) return;
     setSide(direction);
     setAnalysis(null);
     setSetupOpen(true);
   }
 
   function handleAnalyze() {
+    if (isReadOnlyMarket) return;
     const result = analyzeEntry(
       side,
       livePrice,
@@ -239,6 +245,10 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
    *      - 500/other: show "Rejected" + error message.
    */
   async function submitTrade(): Promise<void> {
+    if (isReadOnlyMarket) {
+      toast.error("Trading is disabled", { description: readOnlyMessage });
+      return;
+    }
     if (!analysis || !analysis.conditionsMet || !analysis.riskCheck.passed) {
       toast.error("Conditions are not met yet");
       return;
@@ -414,6 +424,10 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   }
 
   function handleTradeNow() {
+    if (isReadOnlyMarket) {
+      toast.error("Trading is disabled", { description: readOnlyMessage });
+      return;
+    }
     if (!analysis || !analysis.conditionsMet || !analysis.riskCheck.passed) {
       toast.error("Conditions are not met yet");
       return;
@@ -443,6 +457,10 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   }
 
   function handleRunAgentAnalysis() {
+    if (isReadOnlyMarket) {
+      toast.info("Agent analysis is disabled", { description: readOnlyMessage });
+      return;
+    }
     if (candles.length === 0) {
       toast.error("No candles loaded yet");
       return;
@@ -474,6 +492,14 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
         </h2>
         <ModeBadge mode={isAuthenticated ? tradingMode : "paper"} />
       </div>
+      {isReadOnlyMarket && (
+        <div
+          title={readOnlyMessage}
+          className="border-b border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-200"
+        >
+          Read-only market data — order actions are disabled.
+        </div>
+      )}
 
       {/* Mode + balance banner */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--panel-border)] bg-[#0a0e17] px-3 py-2">
@@ -509,6 +535,11 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
         />
       )}
 
+      <fieldset
+        disabled={isReadOnlyMarket}
+        title={isReadOnlyMarket ? readOnlyMessage : undefined}
+        className="contents"
+      >
       {/* Buy / Sell tab toggle */}
       <div className="grid grid-cols-2 gap-1 p-2">
         <button
@@ -634,6 +665,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
           <AnalysisPanel
             analysis={analysis}
             symbolLabel={symbol.label}
+            decimals={decimals}
             side={side}
             tradeButtonLabel={tradeButtonLabel}
             submissionKind={submission.kind}
@@ -656,6 +688,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
           submissionKind={submission.kind}
         />
       </div>
+      </fieldset>
 
       <Dialog open={setupOpen} onOpenChange={setSetupOpen}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto border-[var(--panel-border)] bg-[#0d1117] sm:max-w-lg">
@@ -744,6 +777,10 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   // When the broker is not configured, allow the user to retry the same
   // order as a paper trade without re-running the analysis.
   async function submitTradeAsPaper(): Promise<void> {
+    if (isReadOnlyMarket) {
+      toast.error("Trading is disabled", { description: readOnlyMessage });
+      return;
+    }
     if (!analysis || amount <= 0 || price <= 0) return;
     const tradeId = newTradeId("paper");
     const trade: Trade = {
@@ -939,6 +976,7 @@ function SubmissionBanner({
 function AnalysisPanel({
   analysis,
   symbolLabel,
+  decimals,
   side,
   tradeButtonLabel,
   submissionKind,
@@ -947,6 +985,7 @@ function AnalysisPanel({
 }: {
   analysis: StrategyAnalysis;
   symbolLabel: string;
+  decimals: number;
   side: "buy" | "sell";
   tradeButtonLabel: string;
   submissionKind: SubmissionStatus["kind"];
@@ -956,7 +995,6 @@ function AnalysisPanel({
   const conditionsMet = analysis.conditionsMet;
   const riskPassed = analysis.riskCheck.passed;
   const canTrade = conditionsMet && riskPassed;
-  const decimals = priceDecimals(analysis.currentPrice);
   const isSubmitting = submissionKind === "submitting";
 
   return (

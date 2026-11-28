@@ -11,9 +11,9 @@ import { cn } from "@/lib/utils";
 import {
   TIMEFRAMES,
   formatPrice,
-  priceDecimals,
   sma,
 } from "./useMarketData";
+import { marketPriceDecimals } from "@/lib/format";
 import type {
   Candle,
   ChartType,
@@ -112,8 +112,9 @@ export function CandlestickChart({
   const volTop = priceBottom + gapVol;
   const volBottom = volTop + volH;
 
-  const decimals = priceDecimals(
+  const decimals = marketPriceDecimals(
     candles.length ? candles[candles.length - 1].close : 1,
+    symbol,
   );
 
   // Price range with padding.
