@@ -459,4 +459,5 @@ def submit_demo_endpoint(order: SubmissionRequest):
     # reconciliation are verified end to end.
     if os.getenv("MT5_SUBMISSION_ENDPOINT_ENABLED") != "true":
         raise HTTPException(403, "Submission endpoint disabled")
-    return submit_demo_order(order)
+    # An environment flag and shared key are not proof of a valid reservation.
+    raise HTTPException(503, "Independent reservation verification not implemented")
