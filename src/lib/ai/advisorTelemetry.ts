@@ -1,9 +1,11 @@
 import "server-only";
 import { mkdir, writeFile, rename, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 
-const directory = () => join(process.cwd(), ".next", "worker-telemetry");
+const directory = () => join(tmpdir(), "zt-worker-"+createHash("sha256").update(process.cwd()).digest("hex").slice(0,24), "worker-telemetry");
 export async function publishAdvisorTelemetry(userId:string, accountId:string, status:unknown) {
   const dir = directory();
   await mkdir(dir,{recursive:true});
