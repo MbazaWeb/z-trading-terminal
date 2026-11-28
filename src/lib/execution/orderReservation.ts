@@ -31,17 +31,22 @@ export async function transitionOrder(db: PrismaClient, scope: Scope, id: string
 
 export async function reserveWorkerOrder(db: PrismaClient, scope: Scope, input: {
   signalKey:string; instanceId:string; generation:string; controlsRevision:string;
+  order: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number};
 }) {
   if (scope.provider !== "metatrader" || !scope.accountId.trim() ||
       !/^[a-f0-9]{64}$/.test(input.signalKey) ||
       !/^[1-9][0-9]{0,18}$/.test(input.generation) ||
       !/^[0-9]{1,18}$/.test(input.controlsRevision))
     throw new Error("Invalid worker reservation");
+  const o = input.order;
+  if (!/^[A-Za-z0-9._-]{1,32}$/.test(o.symbol) || !["buy","sell"].includes(o.side) ||
+      ![o.volume,o.stopLoss,o.takeProfit].every(v=>Number.isFinite(v)&&v>0)) throw new Error("Invalid order payload");
+  const payload = JSON.stringify({symbol:o.symbol,side:o.side,volume:o.volume,stopLoss:o.stopLoss,takeProfit:o.takeProfit});
   const id = randomUUID();
   return db.$transaction(async tx => {
     const rows = await tx.$queryRaw<{id:string}[]>`
-      INSERT INTO private.execution_reservations(id,user_id,provider,account_id,signal_key)
-      SELECT ${id}::uuid,l.user_id,${scope.provider},${scope.accountId},${input.signalKey}
+      INSERT INTO private.execution_reservations(id,user_id,provider,account_id,signal_key,worker_instance_id,worker_generation,controls_revision,order_payload,authorization_expires_at)
+      SELECT ${id}::uuid,l.user_id,${scope.provider},${scope.accountId},${input.signalKey},l.instance_id,l.generation,c.revision,${payload}::jsonb,LEAST(l.expires_at,clock_timestamp()+interval '15 seconds')
       FROM private.worker_leases l
       JOIN private.ai_controls c ON c.user_id=l.user_id
       WHERE l.user_id=${scope.userId}::uuid AND l.instance_id=${input.instanceId}::uuid
