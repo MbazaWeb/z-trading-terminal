@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { getBridgeAccount, warmBridgeAuthorization } from "@/lib/mt5BridgeServer";
+import { publishAdvisorTelemetry } from "./advisorTelemetry";
 import { runWorkerService } from "./workerService";
 
 export async function startWorker(signal: AbortSignal) {
@@ -36,7 +37,10 @@ export async function startWorker(signal: AbortSignal) {
       db, signal, symbols,
       prepareAuthorization: async () => { await warmBridgeAuthorization(); },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
-      onStatus: status => console.log(JSON.stringify({event:"worker-cycle",status})),
+      onStatus: status => {
+        console.log(JSON.stringify({event:"worker-cycle",status}));
+        void publishAdvisorTelemetry(userId,loginid,status).catch(()=>console.error("Worker telemetry unavailable"));
+      },
       onError: (error) => {
         const message = error instanceof Error ? error.message : "Unknown error";
         const safe = message.replace(/(?:postgres(?:ql)?|https?):\/\/[^\s"'<>]+/gi, "[redacted URL]");
