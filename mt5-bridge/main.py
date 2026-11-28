@@ -536,12 +536,20 @@ def authenticate_execution(x_execution_key: str = Header(default="")):
 
 @app.post("/submit-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
 def submit_demo_endpoint(order: SubmissionRequest):
-    # Separate release gate until persistent controller authorization and
-    # reconciliation are verified end to end.
-    if os.getenv("MT5_SUBMISSION_ENDPOINT_ENABLED") != "true":
+    if (os.getenv("MT5_SUBMISSION_ENDPOINT_ENABLED") != "true"
+        or os.getenv("ZT_WORKER_EXECUTION_ENABLED") != "true"
+        or os.getenv("MT5_DEMO_EXECUTION") != "true"
+        or os.getenv("REAL_TRADING_ENABLED") != "false"):
         raise HTTPException(403, "Submission endpoint disabled")
-    # An environment flag and shared key are not proof of a valid reservation.
-    raise HTTPException(503, "Independent reservation verification not implemented")
+    # The transport independently verifies the persisted reservation twice.
+    # Keep release disabled in the environment until integration tests pass.
+    try:
+        return submit_demo_order(order)
+    except HTTPException:
+        raise
+    except Exception:
+        # Never retry an ambiguous broker operation here.
+        raise HTTPException(503, "Submission outcome requires reconciliation") from None
 
 
 def authenticate_recovery(x_execution_key: str = Header(default="")):
