@@ -5,6 +5,8 @@ import { getAIControls } from "./controlStore";
 import { assertWorkerLease } from "./workerLease";
 import { authorizeWorkerCandidate } from "@/lib/execution/workerAuthorization";
 import { executeReservedNativeDemo } from "@/lib/execution/submissionEngine";
+import { confirmRecoveredOrder } from "@/lib/execution/orderReservation";
+import { reconcileBridgeDemoOrder } from "@/lib/mt5BridgeServer";
 import { analyzeBrokerMarket } from "./brokerAnalysis";
 
 export async function runWorkerCycle(db: PrismaClient, session: SessionData, symbols: readonly string[], ownership?: {instanceId:string;generation:string;signal:AbortSignal}) {
@@ -24,6 +26,28 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
   await assertOwnership();
   const initial = await getAIControls(db, session.userId);
   const results: {symbol:string;status:string;reason:string}[] = [];
+  const accountId = session.loginid;
+  if (!accountId) throw new Error("Worker account unavailable");
+  const scope = {userId:session.userId,provider:"metatrader" as const,accountId};
+  const pending = await db.$queryRaw<{id:string;status:string}[]>`
+    SELECT id,status FROM private.execution_reservations
+    WHERE user_id=${scope.userId}::uuid AND provider=${scope.provider}
+      AND account_id=${scope.accountId} AND status IN ('reserved','submitting','unknown')
+    ORDER BY created_at LIMIT 2`;
+  if (pending.length > 1 || pending.some(row => row.status === "reserved"))
+    return {status:"reconciliation_required",results};
+  for (const row of pending) {
+    try {
+      await assertOwnership();
+      const recovered = await reconcileBridgeDemoOrder(row.id);
+      await assertOwnership();
+      if (recovered.status !== "confirmed")
+        return {status:"reconciliation_required",results};
+      await confirmRecoveredOrder(db,scope,row.id,recovered.brokerOrderId);
+    } catch {
+      return {status:"reconciliation_required",results};
+    }
+  }
   if (!initial.running || initial.emergencyStop) return {status:"stopped",results};
   for (const symbol of markets) {
     await assertOwnership();
@@ -61,6 +85,7 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
       }
     } catch {
       results.push({symbol,status:"unavailable",reason:"Market or risk evidence unavailable"});
+      if (process.env.ZT_WORKER_EXECUTION_ENABLED === "true") return {status:"completed",results};
     }
   }
   return {status:"completed",results};
