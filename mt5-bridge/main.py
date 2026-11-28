@@ -279,6 +279,24 @@ import json
 class SubmissionRequest(PreflightRequest):
     requestId: UUID
 
+def verify_submission_authorization(order: SubmissionRequest, account_id: str):
+    from reservation_authorization import verify_reservation
+    dsn = os.getenv("MT5_AUTHORIZATION_DATABASE_URL", "").strip()
+    owner = os.getenv("ZT_OWNER_USER_ID", "").strip()
+    if not dsn or not owner:
+        raise HTTPException(503, "Reservation database not configured")
+    try:
+        import psycopg
+        with psycopg.connect(dsn, connect_timeout=3, sslmode="verify-full",
+                             options="-c statement_timeout=2000 -c default_transaction_read_only=on") as conn:
+            verify_reservation(conn, order.requestId, owner, account_id,
+                               order.model_dump())
+    except PermissionError:
+        raise HTTPException(403, "Reservation authorization denied") from None
+    except Exception:
+        raise HTTPException(503, "Reservation verification unavailable") from None
+
+
 def submit_demo_order(order: SubmissionRequest):
     # Internal transport only. Do not expose as an HTTP endpoint until
     # aggregate risk, emergency stop and reconciliation are integrated.
@@ -327,10 +345,14 @@ def submit_demo_order(order: SubmissionRequest):
                 raise HTTPException(503, "Unclassified account transaction")
             if not math.isfinite(pnl) or checked["estimatedStopLoss"] + costs > min(daily + min(0, pnl), account.equity * 0.02):
                 raise HTTPException(422, "Daily risk limit exceeded")
+            verify_submission_authorization(order, str(account.login))
             fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
             reserve_request(ledger, str(order.requestId), f"{account.server}:{account.login}", fingerprint)
             broker_id = None
             try:
+                verify_submission_authorization(order, str(account.login))
+                if not 0 <= time.time()-tick.time <= 5:
+                    raise HTTPException(409, "Quote expired during authorization")
                 result = mt5.order_send(request)
                 if (result is not None and result.retcode == mt5.TRADE_RETCODE_DONE
                     and result.order > 0 and result.deal > 0
