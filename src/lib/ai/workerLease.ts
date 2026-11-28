@@ -23,3 +23,14 @@ export async function releaseWorkerLease(db: PrismaClient,userId:string,instance
   await db.$executeRaw`UPDATE private.worker_leases SET expires_at=now()
     WHERE user_id=${userId}::uuid AND instance_id=${instanceId}::uuid AND generation=${BigInt(generation)}`;
 }
+
+export async function assertWorkerLease(db: PrismaClient, userId: string, instanceId: string, generation: string) {
+  if (!/^[1-9][0-9]{0,18}$/.test(generation)) throw new Error("Invalid worker generation");
+  const rows = await db.$queryRaw<{owned:boolean}[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM private.worker_leases
+      WHERE user_id=${userId}::uuid AND instance_id=${instanceId}::uuid
+      AND generation=${BigInt(generation)} AND expires_at>clock_timestamp()
+    ) AS owned`;
+  if (rows[0]?.owned !== true) throw new Error("Worker ownership lost");
+}
