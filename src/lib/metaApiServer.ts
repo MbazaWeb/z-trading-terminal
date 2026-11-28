@@ -24,6 +24,12 @@ interface MetaApiAccount {
   waitDeployed(timeoutInSeconds?: number): Promise<void>;
   waitConnected(timeoutInSeconds?: number): Promise<void>;
   getRPCConnection(): RpcConnection;
+  getHistoricalCandles(
+    symbol: string,
+    timeframe: string,
+    startTime?: Date,
+    limit?: number,
+  ): Promise<MetaApiCandle[]>;
 }
 
 interface MetaApiAccountApi {
@@ -110,6 +116,25 @@ export interface MetaApiTradeResponse {
   // other fields; we only surface what the UI shows.
 }
 
+export interface MetaApiCandle {
+  time: Date | string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  tickVolume: number;
+  volume: number;
+  spread: number;
+}
+
+export interface MetaApiSymbolPrice {
+  symbol: string;
+  bid: number;
+  ask: number;
+  time: Date | string;
+  brokerTime: string;
+}
+
 export interface MetaApiConfig {
   token: string;
   accountId: string;
@@ -141,6 +166,10 @@ export function readMetaApiConfig(): MetaApiConfig | null {
 export type RpcConnection = {
   connect(): Promise<void>;
   getAccountInformation(): Promise<MetaApiAccountInfo>;
+  getSymbolPrice(
+    symbol: string,
+    keepSubscription: boolean,
+  ): Promise<MetaApiSymbolPrice>;
   getPositions(): Promise<MetaApiPosition[]>;
   createMarketBuyOrder(
     symbol: string,
