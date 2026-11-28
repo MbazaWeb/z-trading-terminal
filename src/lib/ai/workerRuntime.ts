@@ -4,9 +4,21 @@ import { runWorkerService } from "./workerService";
 
 export async function startWorker(signal: AbortSignal) {
   if (process.env.ZT_WORKER_ENABLED !== "true" ||
-      process.env.REAL_TRADING_ENABLED !== "false" ||
-      process.env.MT5_DEMO_EXECUTION === "true")
-    throw new Error("Analysis-only worker configuration required");
+      process.env.REAL_TRADING_ENABLED !== "false")
+    throw new Error("Demo worker configuration required");
+  const flags = ["ZT_WORKER_EXECUTION_ENABLED","MT5_DEMO_EXECUTION","MT5_SUBMISSION_ENDPOINT_ENABLED"]
+    .map(name => process.env[name] ?? "false");
+  if (flags.some(value => value !== "true" && value !== "false"))
+    throw new Error("Invalid execution flag");
+  const execution = flags.every(value => value === "true");
+  if (!execution && flags.some(value => value === "true"))
+    throw new Error("Inconsistent demo execution release flags");
+  if (execution) {
+    const bridgeKey = process.env.MT5_BRIDGE_KEY?.trim() ?? "";
+    const executionKey = process.env.MT5_EXECUTION_KEY?.trim() ?? "";
+    if (bridgeKey.length < 32 || executionKey.length < 32 || bridgeKey === executionKey)
+      throw new Error("Independent execution credentials required");
+  }
   const userId = process.env.ZT_OWNER_USER_ID?.trim();
   const loginid = process.env.MT5_LOGIN?.trim();
   if (!userId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) || !loginid)
@@ -15,7 +27,9 @@ export async function startWorker(signal: AbortSignal) {
   if (!symbols.length || symbols.length > 10 || symbols.some(s=>! /^[A-Za-z0-9._-]{1,32}$/.test(s)))
     throw new Error("Configure one to ten broker symbols");
   const account = await getBridgeAccount();
-  if (account.login !== loginid) throw new Error("Broker identity mismatch");
+  if (account.login !== loginid || account.server !== process.env.MT5_SERVER?.trim()) throw new Error("Broker identity mismatch");
+  if (execution && !account.tradeAllowed) throw new Error("Demo account trading unavailable");
+  console.log(JSON.stringify({event:"worker-mode",mode:execution?"demo-execution":"analysis-only"}));
   const db = new PrismaClient();
   try {
     await runWorkerService({
