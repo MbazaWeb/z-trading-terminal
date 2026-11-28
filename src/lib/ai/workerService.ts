@@ -29,10 +29,24 @@ export async function runWorkerService(options: {
   options.signal.addEventListener("abort", stop, {once:true});
   if (options.signal.aborted) stop();
   let generation: string | null = null;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let pending: Promise<void> | undefined;
   try {
     generation = await claimWorkerLease(options.db, options.session.userId, instance);
     if (!generation) throw new Error("Worker lease unavailable");
     const epoch = generation;
+    heartbeat = setInterval(() => {
+      if (pending || abort.signal.aborted) return;
+      pending = (async () => {
+        try {
+          if (!await renewWorkerLease(options.db, options.session.userId, instance, epoch))
+            throw new Error("Worker heartbeat lost");
+        } catch (error) {
+          abort.abort();
+          options.onError(error);
+        }
+      })().finally(() => { pending = undefined; });
+    }, 30000);
     await runWorkerScheduler({
       signal: abort.signal,
       intervalMs: 45000,
@@ -46,12 +60,15 @@ export async function runWorkerService(options: {
           throw error;
         }
         const result = await runWorkerCycle(options.db, options.session, options.symbols);
-        options.onStatus(result);
+        if (!abort.signal.aborted) options.onStatus(result);
       }
     });
   } finally {
+    abort.abort();
+    if (heartbeat) clearInterval(heartbeat);
     options.signal.removeEventListener("abort", stop);
     try {
+      await pending;
       if (generation) await releaseWorkerLease(options.db, options.session.userId, instance, generation);
     } finally {
       active = false;
