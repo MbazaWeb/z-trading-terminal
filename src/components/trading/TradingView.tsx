@@ -54,7 +54,7 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
         />
 
         <div className="mt-2 grid items-start grid-cols-1 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
             <CandlestickChart
               candles={market.candles}
               symbol={market.activeSymbol}
@@ -65,9 +65,18 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
               onChartTypeChange={setChartType}
               onToggleIndicator={toggleIndicator}
             />
+            <div className="min-w-0">
+          <BottomPanel
+            trades={market.trades}
+            symbols={market.symbols}
+            activeSymbolId={market.activeSymbol.id}
+            livePrice={market.livePrice}
+            onSelectSymbol={market.selectSymbol}
+          />
+        </div>
           </div>
 
-          <div className="flex flex-col gap-2 sm:gap-3">
+          <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
             <OrderBook
               orderBook={market.orderBook}
               symbol={market.activeSymbol}
@@ -86,15 +95,7 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
           </div>
         </div>
 
-        <div className="mt-2 sm:mt-3">
-          <BottomPanel
-            trades={market.trades}
-            symbols={market.symbols}
-            activeSymbolId={market.activeSymbol.id}
-            livePrice={market.livePrice}
-            onSelectSymbol={market.selectSymbol}
-          />
-        </div>
+
       </main>
 
       <footer className="mt-auto border-t border-[var(--panel-border)] bg-[#070a11] px-4 py-3">
