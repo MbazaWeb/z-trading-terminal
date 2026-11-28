@@ -43,3 +43,31 @@ def unresolved_requests(path: Path, account: str) -> list[dict]:
             (account,),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+def confirm_recovered_request(path: Path, request_id: str, account: str,
+                              broker_id: str):
+    """Trusted recovery caller must independently verify broker evidence first."""
+    request_id = str(UUID(request_id))
+    if not account or not isinstance(broker_id, str) or not broker_id.isascii() or not broker_id.isdecimal() or int(broker_id) <= 0:
+        raise ValueError("Invalid recovery identity")
+    if not path.is_file():
+        raise RuntimeError("Existing ledger required")
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status, broker_id FROM submissions WHERE id=? AND account=?",
+                         (request_id, account)).fetchone()
+        if row is None:
+            raise RuntimeError("Recovery request unavailable")
+        if row[0] == "confirmed":
+            if row[1] != broker_id:
+                raise RuntimeError("Conflicting broker identity")
+            return
+        if row[0] not in ("submitting", "unknown") or row[1] is not None:
+            raise RuntimeError("Invalid recovery state")
+        if db.execute("SELECT 1 FROM submissions WHERE account=? AND broker_id=? AND id<>?",
+                      (account, broker_id, request_id)).fetchone():
+            raise RuntimeError("Broker order already assigned")
+        db.execute("UPDATE submissions SET status='confirmed', broker_id=? WHERE id=? AND account=?",
+                   (broker_id, request_id, account))
