@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAuthStore } from "@/lib/authStore";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Loader2, Link2, Unlink } from "lucide-react";
 
@@ -20,12 +22,35 @@ export function BrokerAccountsView() {
   const [accounts, setAccounts] = useState<BrokerAccount[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [login, setLogin] = useState("");
+  const [server, setServer] = useState("MetaQuotes-Demo");
+  const [connecting, setConnecting] = useState(false);
+  const [error, setError] = useState("");
+  const sync = useAuthStore((s) => s.syncFromServerSession);
+
+  async function connectMt5(event: React.FormEvent) {
+    event.preventDefault();
+    setConnecting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/mt5-login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ login: login.trim(), server: server.trim(), accountType: "demo" }) });
+      const data = await response.json();
+      if (!response.ok) { if (response.status === 401) await sync(); throw new Error(data.error || "Connection failed"); }
+      await sync();
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Connection failed"); }
+    finally { setConnecting(false); }
+  }
+
   async function load() {
     setLoading(true);
-    const response = await fetch("/api/broker-accounts", { cache: "no-store" });
-    const data = await response.json();
-    setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
-    setLoading(false);
+    try {
+      const response = await fetch("/api/broker-accounts", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) { if (response.status === 401) await sync(); throw new Error(data.error || "Unable to load broker accounts"); }
+      setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to load broker accounts"); }
+    finally { setLoading(false); }
   }
 
   useEffect(() => void load(), []);
@@ -50,6 +75,12 @@ export function BrokerAccountsView() {
           <a href="/api/auth/deriv/start">Connect Deriv</a>
         </Button>
       </div>
+      <form onSubmit={connectMt5} className="mb-5 grid gap-3 rounded-lg border border-[var(--panel-border)] p-4 sm:grid-cols-3">
+        <label className="text-xs">MT5 demo account<Input required value={login} onChange={(e) => setLogin(e.target.value)} inputMode="numeric" /></label>
+        <label className="text-xs">Server<Input required value={server} onChange={(e) => setServer(e.target.value)} /></label>
+        <Button type="submit" disabled={connecting} className="self-end">{connecting ? "Connecting..." : "Connect MT5"}</Button>
+      </form>
+      {error && <p role="alert" className="mb-4 text-sm text-red-400">{error}</p>}
       {loading ? (
         <Loader2 className="size-5 animate-spin" />
       ) : accounts.length === 0 ? (
