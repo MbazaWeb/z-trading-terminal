@@ -15,6 +15,7 @@ export async function runWorkerService(options: {
   session: SessionData;
   symbols: readonly string[];
   signal: AbortSignal;
+  prepareAuthorization?: () => Promise<void>;
   onStatus: (status: Awaited<ReturnType<typeof runWorkerCycle>>) => void;
   onError: (error: unknown) => void;
 }) {
@@ -59,6 +60,8 @@ export async function runWorkerService(options: {
           abort.abort();
           throw error;
         }
+        if (options.prepareAuthorization) await options.prepareAuthorization();
+        if (abort.signal.aborted) return;
         const result = await runWorkerCycle(options.db, options.session, options.symbols, {instanceId:instance,generation:epoch,signal:abort.signal});
         if (!abort.signal.aborted) options.onStatus(result);
       }
