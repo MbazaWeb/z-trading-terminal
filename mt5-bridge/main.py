@@ -451,3 +451,12 @@ def authenticate_execution(x_execution_key: str = Header(default="")):
         raise HTTPException(403, "Execution authorization required")
     if os.getenv("MT5_DEMO_EXECUTION") != "true" or os.getenv("REAL_TRADING_ENABLED") != "false":
         raise HTTPException(403, "Execution release disabled")
+
+
+@app.post("/submit-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
+def submit_demo_endpoint(order: SubmissionRequest):
+    # Separate release gate until persistent controller authorization and
+    # reconciliation are verified end to end.
+    if os.getenv("MT5_SUBMISSION_ENDPOINT_ENABLED") != "true":
+        raise HTTPException(403, "Submission endpoint disabled")
+    return submit_demo_order(order)
