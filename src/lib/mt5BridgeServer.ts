@@ -27,7 +27,7 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup",
+  path: "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string}
 ): Promise<T> {
@@ -53,11 +53,17 @@ export async function bridgeRequest<T>(
     if (!symbol || !/^[A-Za-z0-9._-]{1,32}$/.test(symbol)) throw new Error("Invalid symbol");
     target.searchParams.set("symbol", symbol);
   }
-  const executionKey = path === "/submit-demo" ? process.env.MT5_EXECUTION_KEY?.trim() : undefined;
-  if (path === "/submit-demo" && (!executionKey || executionKey.length < 32 || executionKey === key))
+  if (path === "/reconcile-demo") {
+    if (!symbol || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(symbol))
+      throw new Error("Invalid recovery request");
+    target.searchParams.set("requestId", symbol);
+  }
+  const protectedRoute = path === "/submit-demo" || path === "/reconcile-demo";
+  const executionKey = protectedRoute ? process.env.MT5_EXECUTION_KEY?.trim() : undefined;
+  if (protectedRoute && (!executionKey || executionKey.length < 32 || executionKey === key))
     throw new Error("Independent execution credential required");
   const response = await fetch(target, {
-    method: (path === "/order-check" || path === "/submit-demo" || path === "/authorization/warmup") ? "POST" : "GET",
+    method: (path === "/order-check" || path === "/submit-demo" || path === "/authorization/warmup" || path === "/reconcile-demo") ? "POST" : "GET",
     body: (path === "/order-check" || path === "/submit-demo") ? JSON.stringify(order) : undefined,
     headers: {
       "X-Bridge-Key": key,
@@ -67,7 +73,7 @@ export async function bridgeRequest<T>(
     },
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(path === "/authorization/warmup" ? 40000 : 10000)
+    signal: AbortSignal.timeout((path === "/authorization/warmup" || path === "/reconcile-demo") ? 40000 : 10000)
   });
 
   if (!response.ok) {
@@ -195,4 +201,20 @@ export async function warmBridgeAuthorization() {
   return z.object({ok:z.literal(true),readOnly:z.literal(true)}).parse(
     await bridgeRequest<unknown>("/authorization/warmup")
   );
+}
+
+
+export async function reconcileBridgeDemoOrder(requestId: string) {
+  const {z} = await import("zod");
+  if (process.env.REAL_TRADING_ENABLED !== "false")
+    throw new Error("Demo recovery only");
+  const id = z.uuid().parse(requestId).toLowerCase();
+  const account = await getBridgeAccount();
+  return z.discriminatedUnion("status", [
+    z.object({status:z.literal("unresolved")}),
+    z.object({status:z.literal("confirmed"),requestId:z.literal(id),
+      brokerOrderId:z.string().regex(/^[1-9][0-9]{0,19}$/),
+      login:z.literal(account.login),server:z.literal(account.server),
+      accountType:z.literal("demo")})
+  ]).parse(await bridgeRequest<unknown>("/reconcile-demo",id));
 }
