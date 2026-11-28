@@ -1,16 +1,18 @@
 import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { getAIControls } from "@/lib/ai/controlStore";
-import { reserveOrder, transitionOrder } from "./orderReservation";
+import { reserveWorkerOrder, transitionOrder } from "./orderReservation";
 
 type Scope = { userId: string; provider: "metatrader"; accountId: string };
+type WorkerFence = {instanceId:string;generation:string;controlsRevision:string};
 type BrokerOutcome = { status: "confirmed"; brokerOrderId: string } | { status: "unknown" };
 // Transport must independently enforce demo account binding, protective orders,
 // fresh broker preflight, durable request identity and aggregate risk checks.
 export async function submitReservedDemoOrder(
   db: PrismaClient, scope: Scope, signalKey: string,
   transport: (reservationId: string) => Promise<BrokerOutcome>,
-  authorize?: () => Promise<void>
+  authorize?: () => Promise<void>,
+  fence?: WorkerFence
 ) {
   if (process.env.REAL_TRADING_ENABLED !== "false" ||
       process.env.MT5_DEMO_EXECUTION !== "true" ||
@@ -18,9 +20,10 @@ export async function submitReservedDemoOrder(
       process.env.MT5_LOGIN !== scope.accountId) throw new Error("Demo execution disabled");
   const initial = await getAIControls(db, scope.userId);
   if (!initial.running || initial.emergencyStop) throw new Error("Strategy controller stopped");
-  if (!authorize) throw new Error("Execution authorization required");
+  if (!authorize || !fence) throw new Error("Execution authorization required");
   await authorize();
-  const id = await reserveOrder(db, scope, signalKey);
+  if (String(initial.revision) !== fence.controlsRevision) throw new Error("Candidate controls changed");
+  const id = await reserveWorkerOrder(db, scope, {...fence,signalKey});
   const current = await getAIControls(db, scope.userId);
   if (!current.running || current.emergencyStop || current.revision !== initial.revision) {
     await transitionOrder(db, scope, id, "reserved", "rejected");
@@ -50,7 +53,8 @@ export async function submitReservedDemoOrder(
 export async function executeReservedNativeDemo(
   db: PrismaClient, scope: Scope, signalKey: string,
   order: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number},
-  authorize?: () => Promise<void>
+  authorize?: () => Promise<void>,
+  fence?: WorkerFence
 ) {
   const {getBridgeAccount, checkBridgeOrder, submitBridgeDemoOrder} = await import("@/lib/mt5BridgeServer");
   const account = await getBridgeAccount();
@@ -59,5 +63,5 @@ export async function executeReservedNativeDemo(
   await checkBridgeOrder(order);
   return submitReservedDemoOrder(db, scope, signalKey, async requestId => {
     return submitBridgeDemoOrder({...order, requestId});
-  }, authorize);
+  }, authorize, fence);
 }
