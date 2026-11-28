@@ -302,9 +302,17 @@ def authorization_connection(dsn, *, warmup=False):
         try:
             with _AUTH_CONN.transaction():
                 with _AUTH_CONN.cursor() as cur:
-                    cur.execute("SET TRANSACTION READ ONLY")
-                    cur.execute("SET LOCAL statement_timeout = 2000")
-                    cur.execute("SELECT current_user")
+                    # Static SQL only: simple-query protocol batches setup in
+                    # one round trip. Identity is checked on every transaction,
+                    # including when a pooler assigns a different backend.
+                    cur.execute(
+                        "SET TRANSACTION READ ONLY; "
+                        "SET LOCAL statement_timeout = 2000; "
+                        "SELECT current_user",
+                        prepare=False,
+                    )
+                    if not cur.nextset() or not cur.nextset():
+                        raise RuntimeError("Authorization setup incomplete")
                     if cur.fetchone()[0] != "zt_bridge_reader":
                         raise PermissionError("Unexpected database identity")
                 yield _AUTH_CONN
