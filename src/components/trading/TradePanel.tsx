@@ -27,7 +27,6 @@ import { useBotStore } from "@/lib/botStore";
 import {
   useAgentStore,
   useLastConsensus,
-  useAgentSignals,
 } from "@/lib/agents/agentStore";
 import { useAuthStore, type TradingMode } from "@/lib/authStore";
 import {
@@ -36,7 +35,7 @@ import {
   computePositionProfit,
   type StrategyAnalysis,
 } from "@/lib/strategy";
-import type { AgentSignal, ConsensusResult } from "@/lib/agents/types";
+import type { ConsensusResult } from "@/lib/agents/types";
 
 interface TradePanelProps {
   symbol: SymbolInfo;
@@ -124,7 +123,6 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   const addTrade = useTradeStore((s) => s.addTrade);
   const addBotLog = useBotStore((s) => s.addBotLog);
   const agents = useAgentStore((s) => s.agents);
-  const signals = useAgentSignals();
   const consensus = useLastConsensus();
   const runAnalysis = useAgentStore((s) => s.runAnalysis);
 
@@ -622,7 +620,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
 
         {/* Agent consensus panel */}
         <AgentConsensusPanel
-          signals={signals}
+
           consensus={consensus}
           agentCount={agents.length}
           onRunAnalysis={handleRunAgentAnalysis}
@@ -1019,7 +1017,6 @@ function AnalysisPanel({
 // ---- Agent consensus panel -------------------------------------------------
 
 function AgentConsensusPanel({
-  signals,
   consensus,
   agentCount,
   onRunAnalysis,
@@ -1030,7 +1027,6 @@ function AgentConsensusPanel({
   tradeButtonLabel,
   submissionKind,
 }: {
-  signals: AgentSignal[];
   consensus: ConsensusResult | null;
   agentCount: number;
   onRunAnalysis: () => void;
@@ -1045,9 +1041,9 @@ function AgentConsensusPanel({
   const sellVotes = consensus?.votes.filter((v) => v.action === "sell") ?? [];
   const buyWeight = buyVotes.reduce((s, v) => s + v.weight, 0);
   const sellWeight = sellVotes.reduce((s, v) => s + v.weight, 0);
-  const totalWeight = buyWeight + sellWeight || 1;
-  const buyPct = Math.round((buyWeight / totalWeight) * 100);
-  const sellPct = 100 - buyPct;
+  const totalWeight = buyWeight + sellWeight;
+  const buyPct = totalWeight > 0 ? Math.round((buyWeight / totalWeight) * 100) : 0;
+  const sellPct = totalWeight > 0 ? 100 - buyPct : 0;
 
   const decision = consensus?.decision ?? "hold";
   const passed = consensus?.passed ?? false;
@@ -1058,7 +1054,7 @@ function AgentConsensusPanel({
       {/* Header */}
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-          Agent Consensus
+          Consensus Result
         </span>
         <button
           type="button"
@@ -1069,17 +1065,7 @@ function AgentConsensusPanel({
         </button>
       </div>
 
-      {/* Per-agent signals */}
-      <div className="flex flex-col gap-1">
-        {signals.length === 0 && (
-          <p className="text-[10px] text-muted-foreground">
-            No signals yet — click Run Analysis.
-          </p>
-        )}
-        {signals.map((sig) => (
-          <SignalRow key={sig.agentId} sig={sig} />
-        ))}
-      </div>
+      {!consensus && <p className="text-[10px] text-muted-foreground">Waiting for analysis.</p>}
 
       {/* Consensus verdict */}
       {consensus && (
@@ -1151,76 +1137,6 @@ function AgentConsensusPanel({
       <p className="mt-1.5 text-[10px] text-muted-foreground">
         {agentCount} agents voting on live Binance data
       </p>
-    </div>
-  );
-}
-
-function SignalRow({ sig }: { sig: AgentSignal }) {
-  const color =
-    sig.action === "buy"
-      ? "var(--bull)"
-      : sig.action === "sell"
-        ? "var(--bear)"
-        : "var(--muted-foreground)";
-  return (
-    <div className="rounded border border-[var(--panel-border)] bg-[#0d1117] px-2 py-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[11px] font-semibold text-foreground">
-          {sig.agentName}
-        </span>
-        <span
-          className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
-          style={{
-            backgroundColor:
-              sig.action === "buy"
-                ? "rgba(22,199,132,0.18)"
-                : sig.action === "sell"
-                  ? "rgba(234,57,67,0.18)"
-                  : "rgba(255,255,255,0.05)",
-            color: color === "var(--muted-foreground)" ? "#8b949e" : undefined,
-          }}
-        >
-          {sig.action === "buy"
-            ? "BUY"
-            : sig.action === "sell"
-              ? "SELL"
-              : "HOLD"}
-        </span>
-      </div>
-      <div className="mt-1 flex items-center gap-2">
-        <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/5">
-          <div
-            className="h-full rounded-full"
-            style={{
-              width: `${Math.min(100, sig.confidence)}%`,
-              backgroundColor:
-                sig.action === "buy"
-                  ? "#16c784"
-                  : sig.action === "sell"
-                    ? "#ea3943"
-                    : "#8b949e",
-            }}
-          />
-        </div>
-        <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-          {sig.confidence}%
-        </span>
-      </div>
-      <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
-        {sig.reasoning}
-      </p>
-      {sig.indicators.length > 0 && (
-        <div className="mt-1 flex flex-wrap gap-1">
-          {sig.indicators.slice(0, 4).map((ind) => (
-            <span
-              key={ind.name}
-              className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[9px] tabular-nums text-muted-foreground"
-            >
-              {ind.name}: {ind.value}
-            </span>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
