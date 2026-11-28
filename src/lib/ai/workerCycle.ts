@@ -25,7 +25,7 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
   };
   await assertOwnership();
   const initial = await getAIControls(db, session.userId);
-  const results: {symbol:string;status:string;reason:string}[] = [];
+  const results: {symbol:string;status:string;reason:string;advisors?:unknown}[] = [];
   const accountId = session.loginid;
   if (!accountId) throw new Error("Worker account unavailable");
   const scope = {userId:session.userId,provider:"metatrader" as const,accountId};
@@ -60,6 +60,7 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
     try {
       const result = await analyzeBrokerMarket(db, session, symbol);
       await assertOwnership();
+      const advisors = "advisors" in result ? result.advisors : undefined;
       if ("candidate" in result && result.candidate && ownership && session.loginid &&
           process.env.ZT_WORKER_EXECUTION_ENABLED === "true") {
         const candidate = result.candidate;
@@ -72,7 +73,7 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
         });
         if (process.env.MT5_DEMO_EXECUTION !== "true" ||
             process.env.MT5_SUBMISSION_ENDPOINT_ENABLED !== "true") {
-          results.push({symbol,status:"analyzed",reason:"Execution release disabled"});
+          results.push({symbol,status:"analyzed",reason:"Execution release disabled",advisors});
           continue;
         }
         const outcome = await executeReservedNativeDemo(db,
@@ -81,10 +82,10 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
           {instanceId:ownership.instanceId,generation:ownership.generation,
            controlsRevision:String(candidate.controlsRevision),order:candidate.order});
         results.push({symbol,status:outcome.status,
-          reason:outcome.status === "confirmed" ? "Broker confirmed order" : "Order requires reconciliation"});
+          reason:outcome.status === "confirmed" ? "Broker confirmed order" : "Order requires reconciliation",advisors});
         if (outcome.status === "unknown") return {status:"completed",results};
       } else {
-        results.push({symbol,status:"analyzed",reason:result.reason});
+        results.push({symbol,status:"analyzed",reason:result.reason,advisors});
       }
     } catch {
       results.push({symbol,status:"unavailable",reason:"Market or risk evidence unavailable"});
