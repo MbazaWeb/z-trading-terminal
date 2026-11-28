@@ -264,7 +264,7 @@ function UserAccountSection({ collapsed }: { collapsed: boolean }) {
     toast.success(`Switched to ${next === "demo" ? "Demo" : "Real"} account`, {
       description:
         next === "demo"
-          ? "Demo balance: $10,000.00 (virtual)"
+          ? "Demo balance is retrieved from the connected broker."
           : "Real balance will be fetched from the broker.",
     });
   };
@@ -411,18 +411,14 @@ function UserAccountSection({ collapsed }: { collapsed: boolean }) {
                 <button
                   type="button"
                   onClick={handleManualRefresh}
-                  disabled={refreshing || isDemo}
+                  disabled={refreshing}
                   title={
-                    isDemo
-                      ? "Demo balance is fixed (virtual)"
-                      : "Refresh balance from upstream"
+                    "Refresh balance from broker"
                   }
                   aria-label="Refresh balance"
                   className={cn(
                     "rounded p-1 text-muted-foreground transition-colors",
-                    isDemo
-                      ? "cursor-not-allowed opacity-40"
-                      : "hover:bg-[#11161f] hover:text-foreground",
+                    "hover:bg-[#11161f] hover:text-foreground",
                     refreshing && "opacity-60",
                   )}
                 >
@@ -443,8 +439,7 @@ function UserAccountSection({ collapsed }: { collapsed: boolean }) {
         )}
         {!isPaper && isDemo && (
           <p className="mb-2.5 rounded-md border border-[var(--bull)]/30 bg-[rgba(22,199,132,0.08)] px-2 py-1.5 text-[10px] leading-relaxed text-[var(--bull)]">
-            Demo mode — $10,000 virtual balance for training. No real funds at
-            risk.
+            Demo mode — broker-reported virtual balance. No real funds at risk.
           </p>
         )}
 
