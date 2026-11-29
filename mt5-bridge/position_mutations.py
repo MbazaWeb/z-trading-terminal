@@ -37,3 +37,18 @@ def confirm(path, request_id, evidence):
         if result.rowcount != 1:
             raise ValueError("Mutation confirmation unavailable")
         db.commit()
+
+
+def pending(path, account, server):
+    path=Path(path)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Existing journal required")
+    with closing(sqlite3.connect(path,timeout=5)) as db:
+        exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='position_mutations'").fetchone()
+        if not exists:
+            return []
+        rows=db.execute("""SELECT id,identifier,ticket,kind,payload,created_at
+            FROM position_mutations WHERE account=? AND server=? AND status='pending'
+            ORDER BY created_at LIMIT 100""",(account,server)).fetchall()
+        return [{"id":r[0],"identifier":r[1],"ticket":r[2],"kind":r[3],
+                 "payload":json.loads(r[4]),"createdAt":r[5]} for r in rows]
