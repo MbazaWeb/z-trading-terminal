@@ -164,6 +164,46 @@ def positions():
         }
 
 
+
+@app.get("/recent-positions", dependencies=[Depends(authenticate)])
+def recent_positions():
+    from datetime import datetime, timedelta, timezone
+    with broker():
+        account = mt5.account_info()
+        now = datetime.now(timezone.utc)
+        active = mt5.positions_get()
+        deals = mt5.history_deals_get(now - timedelta(days=30), now)
+        if active is None or deals is None:
+            raise HTTPException(503, "Trade history unavailable")
+        active_ids = {p.identifier for p in active}
+        rows = [{"id": str(p.identifier), "symbol": p.symbol,
+                 "side": "buy" if p.type == 0 else "sell", "volume": p.volume,
+                 "openedAt": p.time * 1000, "closedAt": None, "status": "open",
+                 "pnl": p.profit + p.swap} for p in active]
+        ids = {d.position_id for d in deals if d.position_id and d.entry == mt5.DEAL_ENTRY_OUT}
+        for pid in sorted(ids - active_ids)[:500]:
+            history = mt5.history_deals_get(position=pid)
+            if history is None:
+                raise HTTPException(503, "Incomplete position history")
+            fills = sorted([d for d in history if d.type in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL)], key=lambda d: (d.time_msc,d.ticket))
+            if not fills or any(d.entry not in (mt5.DEAL_ENTRY_IN,mt5.DEAL_ENTRY_OUT) for d in fills):
+                continue
+            entries = [d for d in fills if d.entry == mt5.DEAL_ENTRY_IN]
+            exits = [d for d in fills if d.entry == mt5.DEAL_ENTRY_OUT]
+            if not entries or not exits or abs(sum(d.volume for d in entries)-sum(d.volume for d in exits))>1e-8:
+                continue
+            if exits[-1].time < (now-timedelta(days=30)).timestamp():
+                continue
+            rows.append({"id":str(pid),"symbol":entries[0].symbol,
+                         "side":"buy" if entries[0].type==mt5.DEAL_TYPE_BUY else "sell",
+                         "volume":sum(d.volume for d in entries),"openedAt":entries[0].time_msc,
+                         "closedAt":exits[-1].time_msc,"status":"closed",
+                         "pnl":sum(d.profit+d.commission+d.swap+d.fee for d in history)})
+        rows.sort(key=lambda r:r["closedAt"] or r["openedAt"],reverse=True)
+        return {"login":str(account.login),"server":account.server,"currency":account.currency,
+                "rows":rows[:100],"historyDays":30}
+
+
 @app.get("/market", dependencies=[Depends(authenticate)])
 def market(symbol: str):
     import time
