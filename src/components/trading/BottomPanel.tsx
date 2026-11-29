@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useEffect, useState } from "react";
 import {
   Tabs,
   TabsContent,
@@ -17,6 +17,29 @@ interface BottomPanelProps {
   activeSymbolId: string;
   livePrice: number;
   onSelectSymbol: (id: string) => void;
+}
+
+type PositionRow={id:string;symbol:string;side:string;volume:number;openedAt:number;closedAt:number|null;status:"open"|"closed";pnl:number};
+function AccountTrades(){
+ const [data,setData]=useState<{rows:PositionRow[];currency:string}|null>(null);
+ const [message,setMessage]=useState("Loading account trades…");
+ useEffect(()=>{
+  let stopped=false;let timer:ReturnType<typeof setTimeout>;const controller=new AbortController();
+  async function load(){try{
+   const r=await fetch("/api/mt5/recent-positions",{cache:"no-store",signal:controller.signal});const body=await r.json();
+   if(!stopped){setData(r.ok?body:null);setMessage(r.ok?"No recent positions":body.error??"Trade history unavailable");}
+  }catch{if(!stopped){setData(null);setMessage("Trade history unavailable");}}
+  finally{if(!stopped)timer=setTimeout(load,15000);}
+  }void load();return()=>{stopped=true;controller.abort();clearTimeout(timer);};
+ },[]);
+ const closed=data?.rows.filter(r=>r.status==="closed")??[];
+ const money=(n:number)=>(n>0?"+":"")+n.toFixed(2)+" "+(data?.currency??"");
+ const color=(n:number)=>n>0?"text-[var(--bull)]":n<0?"text-[var(--bear)]":"text-muted-foreground";
+ const date=(n:number)=>new Date(n).toLocaleString();
+ return <div className="p-2 text-xs">
+  {data&&<div className="flex flex-wrap gap-4 pb-2"><span className={color(1)}>Won: {money(closed.reduce((s,r)=>s+Math.max(0,r.pnl),0))}</span><span className={color(-1)}>Lost: {money(closed.reduce((s,r)=>s+Math.min(0,r.pnl),0))}</span><span>Net: {money(closed.reduce((s,r)=>s+r.pnl,0))}</span><span className="text-muted-foreground">Displayed positions · last 30 days</span></div>}
+  {!data?.rows.length?<p className="p-4 text-center text-muted-foreground">{message}</p>:<div className="max-h-64 overflow-auto"><table className="w-full whitespace-nowrap text-left"><thead><tr>{["Market","Side","Lots","Start","End","Status","P/L"].map(h=><th key={h} className="p-2 text-muted-foreground">{h}</th>)}</tr></thead><tbody>{data.rows.map(r=><tr key={r.id} className="border-t border-[var(--panel-border)]">{[r.symbol,r.side.toUpperCase(),r.volume,date(r.openedAt),r.closedAt?date(r.closedAt):"—",r.status.toUpperCase()].map((v,i)=><td key={i} className="p-2">{v}</td>)}<td className={"p-2 "+color(r.pnl)}>{money(r.pnl)}{r.status==="open"?" (floating)":""}</td></tr>)}</tbody></table></div>}
+ </div>;
 }
 
 function formatTradeTime(time: number): string {
@@ -45,14 +68,15 @@ export function BottomPanel({
 
   return (
     <section className="flex flex-col rounded-xl border border-[var(--panel-border)] bg-[#0d1117] animate-fade-in-up">
-      <Tabs defaultValue="trades" className="flex h-full flex-col gap-0">
+      <Tabs defaultValue="account" className="flex h-full flex-col gap-0">
         <div className="flex items-center justify-between border-b border-[var(--panel-border)] px-2 py-1.5">
           <TabsList className="h-8 bg-[#0a0e17] p-0.5">
+            <TabsTrigger value="account" className="text-xs">Recent Trades</TabsTrigger>
             <TabsTrigger
               value="trades"
               className="h-7 rounded px-3 text-xs font-semibold data-[state=active]:bg-[#1c2230] data-[state=active]:text-foreground data-[state=active]:shadow-none"
             >
-              Recent Trades
+              Market Trades
             </TabsTrigger>
             <TabsTrigger
               value="pairs"
@@ -62,10 +86,11 @@ export function BottomPanel({
             </TabsTrigger>
           </TabsList>
           <span className="hidden text-[10px] text-muted-foreground sm:inline">
-            {trades.length} live trades
+            {trades.length} market prints
           </span>
         </div>
 
+        <TabsContent value="account"><AccountTrades /></TabsContent>
         {/* Recent trades (real Binance trades feed) */}
         <TabsContent value="trades" className="mt-0 flex-1 outline-none">
           <div className="grid grid-cols-3 px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
