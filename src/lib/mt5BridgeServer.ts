@@ -27,7 +27,7 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations" | "/portfolio-monitor" | "/auto-protect-demo" | "/auto-close-demo" | "/exit-settlement" | "/position-settlement",
+  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations" | "/portfolio-monitor" | "/auto-protect-demo" | "/auto-close-demo" | "/exit-settlement" | "/position-settlement" | "/closed-position-identities",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string},
   chart?: {interval:string;limit:number},
@@ -86,7 +86,7 @@ export async function bridgeRequest<T>(
     if(!symbol||!/^[1-9][0-9]{0,19}$/.test(symbol))throw new Error("Invalid position identity");
     target.searchParams.set("positionId",symbol);
   }
-  const protectedRoute = path === "/position-settlement" || path === "/exit-settlement" || path === "/auto-close-demo" || path === "/auto-protect-demo" || path === "/submit-demo" || path === "/reconcile-demo" || path === "/reconcile-position-mutations";
+  const protectedRoute = path === "/closed-position-identities" || path === "/position-settlement" || path === "/exit-settlement" || path === "/auto-close-demo" || path === "/auto-protect-demo" || path === "/submit-demo" || path === "/reconcile-demo" || path === "/reconcile-position-mutations";
   const executionKey = protectedRoute ? process.env.MT5_EXECUTION_KEY?.trim() : undefined;
   if (protectedRoute && (!executionKey || executionKey.length < 32 || executionKey === key))
     throw new Error("Independent execution credential required");
