@@ -27,7 +27,7 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations",
+  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations" | "/portfolio-monitor",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string},
   chart?: {interval:string;limit:number}
@@ -239,4 +239,15 @@ export async function reconcilePositionMutations(){
  const {z}=await import("zod");
  await getBridgeAccount();
  return z.object({results:z.array(z.object({id:z.string().uuid(),positionTicket:z.string().regex(/^[0-9]+$/),status:z.enum(["confirmed","unresolved"])})).max(100)}).parse(await bridgeRequest<unknown>("/reconcile-position-mutations"));
+}
+
+export async function getPortfolioMonitor(){
+ const {z}=await import("zod");
+ const finite=z.number().finite();
+ const data=z.object({login:z.string(),server:z.string(),currency:z.string(),equity:finite,
+ positions:z.array(z.object({identifier:z.string(),ticket:z.string(),symbol:z.string(),volume:finite.positive(),floatingPnl:finite,stopLoss:finite,takeProfit:finite,quoteFresh:z.boolean(),protected:z.boolean()})),
+ risk:z.object({openRisk:finite.nonnegative(),dailyRealizedPnl:finite,freeMargin:finite,equity:finite}).nullable(),
+ observedAt:z.number().int(),executable:z.literal(false)}).parse(await bridgeRequest<unknown>("/portfolio-monitor"));
+ if(data.login!==process.env.MT5_LOGIN?.trim()||data.server!==process.env.MT5_SERVER?.trim()||data.observedAt>Date.now()||Date.now()-data.observedAt>10000)throw new Error("Invalid portfolio monitoring snapshot");
+ return data;
 }
