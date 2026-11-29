@@ -19,7 +19,11 @@ export async function collectExitSignals(db:PrismaClient,userId:string,accountId
  const native={provider:"mt5" as const,symbol:m.symbol,observedAt:m.observedAt,candles:m.candles,volumeType:m.volumeType,quote:{kind:"bid_ask" as const,bid:m.bid,ask:m.ask}};
  const base=nativeConsensus(native,controls.enabledAgentIds);
  const scans=await scanAdvisors(native);
- const expanded=advisoryConsensus(base.candidates,scans.dayTrader.action,scans.kronos.status==="ready"?scans.kronos.action:null);
+ const kronosAction = scans.kronos.status === "ready" &&
+  (scans.kronos.action === "BUY" || scans.kronos.action === "SELL" || scans.kronos.action === "HOLD")
+   ? scans.kronos.action
+   : null;
+ const expanded=advisoryConsensus(base.candidates,scans.dayTrader.action,kronosAction);
  const fresh=await getBridgeMarket(p.symbol);
  if(JSON.stringify(m.candles)!==JSON.stringify(fresh.candles)||signal.aborted)continue;
  const latest=await getAIControls(db,userId);

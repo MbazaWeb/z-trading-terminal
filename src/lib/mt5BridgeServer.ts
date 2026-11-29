@@ -27,7 +27,7 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations" | "/portfolio-monitor" | "/auto-protect-demo" | "/auto-close-demo" | "/exit-settlement" | "/position-settlement" | "/closed-position-identities",
+  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations" | "/portfolio-monitor" | "/position-protection-inputs" | "/auto-protect-demo" | "/auto-close-demo" | "/exit-settlement" | "/position-protection-settlement" | "/position-settlement" | "/closed-position-identities",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string},
   chart?: {interval:string;limit:number},
@@ -83,11 +83,15 @@ export async function bridgeRequest<T>(
     if(!symbol||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(symbol))throw new Error("Invalid settlement identity");
     target.searchParams.set("authorizationId",symbol);
   }
+  if(path==="/position-protection-settlement"){
+    if(!symbol||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(symbol))throw new Error("Invalid protection identity");
+    target.searchParams.set("authorizationId",symbol);
+  }
   if(path==="/position-settlement"){
     if(!symbol||!/^[1-9][0-9]{0,19}$/.test(symbol))throw new Error("Invalid position identity");
     target.searchParams.set("positionId",symbol);
   }
-  const protectedRoute = path === "/closed-position-identities" || path === "/position-settlement" || path === "/exit-settlement" || path === "/auto-close-demo" || path === "/auto-protect-demo" || path === "/submit-demo" || path === "/reconcile-demo" || path === "/reconcile-position-mutations";
+  const protectedRoute = path === "/closed-position-identities" || path === "/position-settlement" || path === "/position-protection-settlement" || path === "/exit-settlement" || path === "/auto-close-demo" || path === "/auto-protect-demo" || path === "/submit-demo" || path === "/reconcile-demo" || path === "/reconcile-position-mutations";
   const executionKey = protectedRoute ? process.env.MT5_EXECUTION_KEY?.trim() : undefined;
   if (protectedRoute && (!executionKey || executionKey.length < 32 || executionKey === key))
     throw new Error("Independent execution credential required");
@@ -261,6 +265,30 @@ export async function reconcilePositionMutations(){
  const {z}=await import("zod");
  await getBridgeAccount();
  return z.object({results:z.array(z.object({id:z.string().uuid(),positionTicket:z.string().regex(/^[0-9]+$/),status:z.enum(["confirmed","unresolved"])})).max(100)}).parse(await bridgeRequest<unknown>("/reconcile-position-mutations"));
+}
+
+export async function getPositionProtectionInputs(){
+ const {z}=await import("zod");
+ const finite=z.number().finite();
+ const data=z.object({login:z.string(),server:z.string(),observedAt:z.number().int(),executable:z.literal(false),
+ positions:z.array(z.object({ticket:z.string().regex(/^[1-9][0-9]{0,19}$/),identifier:z.string().regex(/^[1-9][0-9]{0,19}$/),
+ symbol:z.string().min(1),side:z.enum(["buy","sell"]),entry:finite.positive(),bid:finite.positive(),ask:finite.positive(),
+ stopLoss:finite.positive(),takeProfit:finite.positive(),initialRiskDistance:finite.positive(),
+ tickSize:finite.positive(),minStopDistance:finite.nonnegative(),quoteAgeMs:z.number().int().nonnegative()})).max(500)
+ }).parse(await bridgeRequest<unknown>("/position-protection-inputs"));
+ const now=Date.now();
+ if(data.login!==process.env.MT5_LOGIN?.trim()||data.server!==process.env.MT5_SERVER?.trim()||
+ data.observedAt>now||now-data.observedAt>5000||data.positions.some(p=>p.ask<p.bid||p.quoteAgeMs>5000))
+ throw new Error("Invalid or stale protection inputs");
+ return data;
+}
+
+export async function getPositionProtectionSettlement(authorizationId:string){
+ const {z}=await import("zod");
+ const id=z.uuid().parse(authorizationId).toLowerCase();
+ return z.object({authorizationId:z.literal(id),status:z.enum(["confirmed","unresolved"])}).parse(
+   await bridgeRequest<unknown>("/position-protection-settlement",id)
+ );
 }
 
 export async function getPortfolioMonitor(){

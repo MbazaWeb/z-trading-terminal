@@ -4,7 +4,7 @@ import type {PrismaClient} from "@prisma/client";
 type Scope={userId:string;accountId:string;server:string;positionId:string;ticket:string;symbol:string;volume:number;side:"buy"|"sell";previousSL:number;targetSL:number;takeProfit:number;instanceId:string;generation:bigint;revision:bigint};
 function enabled(userId:string){return process.env.MT5_AUTO_PROTECTION_ENABLED==="true"&&process.env.MT5_DEMO_EXECUTION==="true"&&process.env.REAL_TRADING_ENABLED==="false"&&userId===process.env.ZT_OWNER_USER_ID?.trim();}
 export async function reserveProtection(db:PrismaClient,s:Scope){
- if(!enabled(s.userId)||s.accountId!==process.env.MT5_LOGIN?.trim()||s.server!==process.env.MT5_SERVER?.trim()||!s.symbol||![s.positionId,s.ticket].every(v=>/^[1-9][0-9]{0,19}$/.test(v)&&BigInt(v)<2n**64n)||![s.volume,s.previousSL,s.targetSL,s.takeProfit].every(v=>Number.isFinite(v)&&v>0)||!((s.side==="buy"&&s.targetSL>s.previousSL)||(s.side==="sell"&&s.targetSL<s.previousSL)))return null;
+ if(!enabled(s.userId)||s.accountId!==process.env.MT5_LOGIN?.trim()||s.server!==process.env.MT5_SERVER?.trim()||!s.symbol||![s.positionId,s.ticket].every(v=>/^[1-9][0-9]{0,19}$/.test(v)&&BigInt(v)<BigInt(2)**BigInt(64))||![s.volume,s.previousSL,s.targetSL,s.takeProfit].every(v=>Number.isFinite(v)&&v>0)||!((s.side==="buy"&&s.targetSL>s.previousSL)||(s.side==="sell"&&s.targetSL<s.previousSL)))return null;
  const id=randomUUID();
  const rows=await db.$queryRaw<{id:string}[]>`
  INSERT INTO private.position_protection_authorizations(id,user_id,account_id,broker_server,position_id,position_ticket,symbol,volume,side,previous_sl,target_sl,take_profit,worker_instance_id,worker_generation,controls_revision,expires_at)

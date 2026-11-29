@@ -4,6 +4,7 @@ import { publishAdvisorTelemetry } from "./advisorTelemetry";
 import { collectPositionPerformance, collectBrokerHistory } from "@/lib/execution/performanceCollector";
 import { recoverExitSettlements } from "@/lib/execution/exitRecoveryWorker";
 import { collectExitSignals } from "./exitSignalWorker";
+import { collectAutomaticProtection, recoverProtectionAuthorizations } from "./protectionWorker";
 import { runWorkerService } from "./workerService";
 
 export async function startWorker(signal: AbortSignal) {
@@ -46,12 +47,14 @@ export async function startWorker(signal: AbortSignal) {
           if(unresolved) throw new Error("Unresolved position mutations; new worker orders paused");
         }
         const exitRecovery=process.env.ZT_EXIT_RECOVERY_ENABLED==="true"||process.env.MT5_AUTO_EXIT_ENABLED==="true";
+        if(process.env.MT5_AUTO_PROTECTION_ENABLED==="true")
+          await recoverProtectionAuthorizations(db,userId,loginid,account.server,fence.signal);
         if(exitRecovery)await recoverExitSettlements(db,userId,loginid,account.server,fence.signal);
         if(process.env.ZT_PERFORMANCE_COLLECTION_ENABLED==="true")await collectPositionPerformance(db,userId,loginid,account.server,fence.signal);
         if(process.env.ZT_PERFORMANCE_COLLECTION_ENABLED==="true")await collectBrokerHistory(db,userId,loginid,account.server,fence.signal);
         const portfolio=await getPortfolioMonitor();
         if(process.env.MT5_AUTO_PROTECTION_ENABLED==="true"){
-          throw new Error("Automatic protection worker authorization integration pending");
+          await collectAutomaticProtection(db,userId,loginid,account.server,fence);
         }
         const unsafe=portfolio.positions.filter(p=>!p.protected||!p.quoteFresh);
         const daily=Number(process.env.AI_DAILY_LOSS_LIMIT_ACCOUNT_CURRENCY);

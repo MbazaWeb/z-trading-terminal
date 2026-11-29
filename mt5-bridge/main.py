@@ -1060,6 +1060,28 @@ def position_settlement(positionId: str):
                 "durationMs":int(exits[-1].time_msc-entry.time_msc),"brokerExitReason":int(exits[-1].reason)}
 
 
+@app.get("/position-protection-settlement", dependencies=[Depends(authenticate),Depends(authenticate_recovery)])
+def position_protection_settlement(authorizationId: UUID):
+    from position_mutations import confirmed_protection
+    path=os.getenv("MT5_REQUEST_LEDGER_PATH","")
+    if not path:
+        raise HTTPException(503,"Mutation journal unavailable")
+    with broker() as account:
+        try:
+            result=confirmed_protection(path,str(account.login),account.server,authorizationId)
+        except Exception:
+            raise HTTPException(503,"Protection settlement unavailable") from None
+        if result is None:
+            return {"authorizationId":str(authorizationId),"status":"unresolved"}
+        positions=mt5.positions_get(ticket=int(result["ticket"]))
+        if (positions is None or len(positions)!=1 or
+            str(positions[0].identifier)!=result["identifier"] or
+            positions[0].symbol!=result["symbol"] or
+            positions[0].sl!=result["stopLoss"] or positions[0].tp!=result["takeProfit"]):
+            return {"authorizationId":str(authorizationId),"status":"unresolved"}
+        return {"authorizationId":str(authorizationId),"status":"confirmed"}
+
+
 @app.get("/closed-position-identities", dependencies=[Depends(authenticate),Depends(authenticate_recovery)])
 def closed_position_identities():
     from datetime import datetime, timezone, timedelta

@@ -76,3 +76,26 @@ def confirmed_exit(path, account, server, authorization_id):
     if not isinstance(deal,str) or not deal.isascii() or not deal.isdecimal() or int(deal)<=0:
         raise ValueError("Invalid deal evidence")
     return {"authorizationId":authorization_id,"identifier":row[0],"ticket":row[1],"payload":payload,"dealId":deal}
+
+
+def confirmed_protection(path, account, server, authorization_id):
+    path=Path(path)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Existing journal required")
+    authorization_id=str(UUID(str(authorization_id)))
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        row=db.execute("""SELECT identifier,ticket,payload,evidence FROM position_mutations
+            WHERE id=? AND account=? AND server=? AND kind='protect' AND status='confirmed'""",
+            (authorization_id,account,server)).fetchone()
+    if row is None:
+        return None
+    payload=json.loads(row[2])
+    evidence=json.loads(row[3])
+    if (payload.get("protectionAuthorizationId")!=authorization_id or
+        evidence.get("status")!="confirmed" or evidence.get("positionTicket")!=row[1] or
+        not isinstance(payload.get("sl"),(int,float)) or
+        not isinstance(payload.get("tp"),(int,float)) or
+        evidence.get("stopLoss")!=payload["sl"] or evidence.get("takeProfit")!=payload["tp"]):
+        raise ValueError("Conflicting protection evidence")
+    return {"authorizationId":authorization_id,"identifier":row[0],"ticket":row[1],
+            "symbol":payload.get("symbol"),"stopLoss":payload["sl"],"takeProfit":payload["tp"]}

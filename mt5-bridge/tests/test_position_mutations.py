@@ -6,7 +6,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from position_mutations import reserve, confirm, pending
+from position_mutations import reserve, confirm, pending, confirmed_protection
 
 class PositionMutationTests(unittest.TestCase):
     def setUp(self):
@@ -57,6 +57,26 @@ class PositionMutationTests(unittest.TestCase):
     def test_relative_path_rejected(self):
         with self.assertRaises(ValueError):
             reserve("relative.sqlite","1","Demo","10","20","close",self.payload)
+
+    def test_confirmed_protection_settlement_requires_matching_evidence(self):
+        from uuid import uuid4
+        authorization_id=str(uuid4())
+        payload={"protectionAuthorizationId":authorization_id,"symbol":"XAUUSD","sl":2300.5,"tp":2400.0}
+        mutation=reserve(self.path,"1","Demo","10","20","protect",payload)
+        self.assertEqual(mutation,authorization_id)
+        confirm(self.path,mutation,{"status":"confirmed","positionTicket":"20","stopLoss":2300.5,"takeProfit":2400.0})
+        result=confirmed_protection(self.path,"1","Demo",authorization_id)
+        self.assertEqual(result["identifier"],"10")
+        self.assertEqual(result["stopLoss"],2300.5)
+
+    def test_protection_settlement_rejects_conflicting_evidence(self):
+        from uuid import uuid4
+        authorization_id=str(uuid4())
+        payload={"protectionAuthorizationId":authorization_id,"symbol":"XAUUSD","sl":2300.5,"tp":2400.0}
+        reserve(self.path,"1","Demo","10","20","protect",payload)
+        confirm(self.path,authorization_id,{"status":"confirmed","positionTicket":"20","stopLoss":2301.0,"takeProfit":2400.0})
+        with self.assertRaises(ValueError):
+            confirmed_protection(self.path,"1","Demo",authorization_id)
 
     def test_concurrent_reservations(self):
         self.add(identifier="other")

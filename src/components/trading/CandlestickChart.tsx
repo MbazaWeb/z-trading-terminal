@@ -25,6 +25,7 @@ import type {
 } from "./types";
 
 type Analysis = {symbol:string;side:string;inputLastTimestamp:number;quote:{observedAt:number};consensus:{action:string};advisors:{dayTrader:{action:string;metrics:{support:number;resistance:number}};kronos:{action:string;status:string;forecast?:{time:number;close:number}[]}};plan?:{allowed:boolean;entry:number;stopLoss:number;takeProfit:number}};
+type ChartHover = { x: number; y: number; index: number };
 
 interface CandlestickChartProps {
   analyzerEnabled?:boolean;
@@ -100,7 +101,14 @@ export function CandlestickChart({
   const [direction,setDirection]=useState<"buy"|"sell">("buy");
   const [message,setMessage]=useState("");
   const [visibleCount,setVisibleCount]=useState(100);
-  const [anchor,setAnchor]=useState<number|null>(null);
+  const viewKey = `${symbol.id}:${timeframe}`;
+  const [anchorState,setAnchorState]=useState<{key:string;value:number|null}>({key:"",value:null});
+  const anchor=anchorState.key===viewKey?anchorState.value:null;
+  const setAnchor=useCallback((value:number|null)=>setAnchorState({key:viewKey,value}),[viewKey]);
+  const [hoverState,setHoverState]=useState<{key:string;value:ChartHover}|null>(null);
+  const hover=hoverState?.key===viewKey?hoverState.value:null;
+  const setHover=useCallback((value:ChartHover|null)=>setHoverState(value?{key:viewKey,value}:null),[viewKey]);
+  const marketClosed=!symbol.id.startsWith("mt5:")&&!isMarketOpen(symbol.assetClass);
   const end=anchor===null?allCandles.length:allCandles.findIndex(c=>c.time>anchor);
   const stop=end<0?allCandles.length:end;
   const start=Math.max(0,stop-visibleCount);
@@ -108,10 +116,8 @@ export function CandlestickChart({
   const lastTime=allCandles.at(-1)?.time;
   const zoom=(factor:number)=>{setVisibleCount(n=>Math.max(10,Math.min(Math.max(10,allCandles.length),Math.round(n*factor))));setHover(null);};
   const pan=(direction:number)=>{const i=Math.max(Math.min(visibleCount,allCandles.length),Math.min(allCandles.length,stop+direction*Math.max(1,Math.floor(visibleCount/4))));setAnchor(i>=allCandles.length?null:allCandles[i-1]?.time??null);setHover(null);};
-  useEffect(()=>{setAnchor(null);setHover(null);},[symbol.id,timeframe]);
   useEffect(()=>{
-    if(!enabled||!analyzerEnabled||timeframe!=="1m"||!lastTime)return;
-    if(!symbol.id.startsWith("mt5:")&&!isMarketOpen(symbol.assetClass)){setAnalysis(null);setMessage("Market closed — live analysis resumes when market opens");return;}
+    if(!enabled||!analyzerEnabled||timeframe!=="1m"||!lastTime||marketClosed)return;
     const controller=new AbortController();let timer:ReturnType<typeof setTimeout>;
     async function run(){
       try{
@@ -124,24 +130,18 @@ export function CandlestickChart({
       finally{if(!controller.signal.aborted)timer=setTimeout(run,45000);}
     }
     void run();return()=>{controller.abort();clearTimeout(timer);};
-  },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime,symbol.assetClass]);
+  },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime,symbol.assetClass,marketClosed]);
   const historical=enabled&&analyzerEnabled&&candles.length>=50?(()=>{
     const rows=candles.slice(-50),last=rows[rows.length-1];
     const mean=(n:number)=>rows.slice(-n).reduce((sum,c)=>sum+c.close,0)/n;
     const fast=mean(9),slow=mean(50);
     return {time:last.time,trend:fast>slow?"Bullish":fast<slow?"Bearish":"Neutral",support:Math.min(...rows.slice(-20).map(c=>c.low)),resistance:Math.max(...rows.slice(-20).map(c=>c.high))};
   })():null;
-  const active=anchor===null&&enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id.replace(/^mt5:/,"")&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
+  const active=!marketClosed&&anchor===null&&enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id.replace(/^mt5:/,"")&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
   const forecast=useMemo(()=>active?.advisors.kronos.status==="ready"?active.advisors.kronos.forecast??[]:[],[active]);
   const levels=useMemo(()=>active?[{label:"Support",price:active.advisors.dayTrader.metrics.support,color:"#9ca3af"},{label:"Resistance",price:active.advisors.dayTrader.metrics.resistance,color:"#f0b90b"},...(active.plan?.allowed?[{label:"Entry",price:active.plan.entry,color:"#60a5fa"},{label:"SL",price:active.plan.stopLoss,color:"#ea3943"},{label:"TP",price:active.plan.takeProfit,color:"#16c784"}]:[])].filter(l=>Number.isFinite(l.price)&&l.price>0):[],[active]);
   const { ref, width, height } = useElementSize<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [hover, setHover] = useState<{
-    x: number;
-    y: number;
-    index: number;
-  } | null>(null);
-
   // Layout constants (depend on responsive size).
   const padTop = 12;
   const padBottom = 26; // time axis
@@ -293,10 +293,10 @@ export function CandlestickChart({
       const index = Math.max(0, Math.min(count - 1, Math.floor(rel)));
       setHover({ x: mx, y: my, index });
     },
-    [leftPad, slot, count],
+    [leftPad, slot, count, setHover],
   );
 
-  const handleMouseLeave = useCallback(() => setHover(null), []);
+  const handleMouseLeave = useCallback(() => setHover(null), [setHover]);
 
   const hoveredCandle = hover ? candles[hover.index] : null;
   const hoveredChange = hoveredCandle
@@ -408,7 +408,7 @@ export function CandlestickChart({
       {<div className="flex flex-wrap items-center gap-3 border-b border-[var(--panel-border)] p-2 text-xs">
         <button type="button" className="rounded border px-3 py-1" onClick={()=>{setEnabled(v=>!v);setAnalysis(null);setMessage("Waiting for analysis");}}>{enabled?"Hide AI Analyzer":"AI Chart Analyzer"}</button>
         {historical&&<span className="text-xs text-muted-foreground">Historical SMA analysis · {historical.trend} · Support {historical.support} · Resistance {historical.resistance} · {new Date(historical.time).toLocaleString()} · Not an execution signal</span>}
-        {enabled&&<><select value={direction} onChange={e=>setDirection(e.target.value==="sell"?"sell":"buy")} className="bg-[#11161f]"><option value="buy">BUY setup</option><option value="sell">SELL setup</option></select><span>{!analyzerEnabled?"Select a native MT5 broker instrument; broker analysis requires an authenticated account":timeframe!=="1m"?"Select M1 for analysis":active?"Advisory only":message}</span>{active&&<><span>Kronos: {active.advisors.kronos.action}</span><span>Day Trader: {active.advisors.dayTrader.action}</span><strong>Consensus: {active.consensus.action}</strong></>}</>}
+        {enabled&&<><select value={direction} onChange={e=>setDirection(e.target.value==="sell"?"sell":"buy")} className="bg-[#11161f]"><option value="buy">BUY setup</option><option value="sell">SELL setup</option></select><span>{!analyzerEnabled?"Select a native MT5 broker instrument; broker analysis requires an authenticated account":timeframe!=="1m"?"Select M1 for analysis":marketClosed?"Market closed — live analysis resumes when market opens":active?"Advisory only":message}</span>{active&&<><span>Kronos: {active.advisors.kronos.action}</span><span>Day Trader: {active.advisors.dayTrader.action}</span><strong>Consensus: {active.consensus.action}</strong></>}</>}
       </div>}
       {/* Chart canvas - flexes to fill available height */}
       <div
