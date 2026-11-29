@@ -890,3 +890,38 @@ def portfolio_monitor():
         return {"login":str(account.login),"server":account.server,"currency":account.currency,
                 "equity":account.equity,"positions":rows,"risk":risk,
                 "observedAt":int(time.time()*1000),"executable":False}
+
+
+@app.get("/position-protection-inputs", dependencies=[Depends(authenticate)])
+def position_protection_inputs():
+    # Only single-entry positions with corroborated original order protection.
+    with broker() as account:
+        positions=mt5.positions_get()
+        if positions is None:
+            raise HTTPException(503,"Positions unavailable")
+        rows=[]
+        for p in positions:
+            deals=mt5.history_deals_get(position=p.identifier)
+            if deals is None or len(deals)!=1:
+                continue
+            d=deals[0]
+            if d.entry!=mt5.DEAL_ENTRY_IN or d.symbol!=p.symbol or abs(d.volume-p.volume)>1e-9:
+                continue
+            orders=mt5.history_orders_get(ticket=d.order)
+            if orders is None or len(orders)!=1:
+                continue
+            o=orders[0]
+            buy=p.type==mt5.POSITION_TYPE_BUY
+            if p.type not in (mt5.POSITION_TYPE_BUY,mt5.POSITION_TYPE_SELL) or o.symbol!=p.symbol or o.position_id!=p.identifier or d.type!=(mt5.DEAL_TYPE_BUY if buy else mt5.DEAL_TYPE_SELL):
+                continue
+            risk=(p.price_open-o.sl) if buy else (o.sl-p.price_open)
+            tick=mt5.symbol_info_tick(p.symbol)
+            spec=mt5.symbol_info(p.symbol)
+            if not tick or not spec or o.sl<=0 or risk<=0 or spec.trade_tick_size<=0 or not 0<=time.time()-tick.time<=5:
+                continue
+            rows.append({"ticket":str(p.ticket),"identifier":str(p.identifier),"symbol":p.symbol,
+                "side":"buy" if buy else "sell","entry":p.price_open,"bid":tick.bid,"ask":tick.ask,
+                "stopLoss":p.sl,"takeProfit":p.tp,"initialRiskDistance":risk,
+                "tickSize":spec.trade_tick_size,"minStopDistance":max(spec.trade_stops_level,spec.trade_freeze_level)*spec.point,
+                "quoteAgeMs":int((time.time()-tick.time)*1000)})
+        return {"login":str(account.login),"server":account.server,"positions":rows,"observedAt":int(time.time()*1000),"executable":False}
