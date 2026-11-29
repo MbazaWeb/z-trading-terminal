@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isMarketOpen } from "@/lib/markets/hours";
 import { cn } from "@/lib/utils";
 import {
   TIMEFRAMES,
@@ -101,6 +102,7 @@ export function CandlestickChart({
   const lastTime=candles.at(-1)?.time;
   useEffect(()=>{
     if(!enabled||!analyzerEnabled||timeframe!=="1m"||!lastTime)return;
+    if(!isMarketOpen(symbol.assetClass)){setAnalysis(null);setMessage("Market closed — live analysis resumes when market opens");return;}
     const controller=new AbortController();let timer:ReturnType<typeof setTimeout>;
     async function run(){
       try{
@@ -113,7 +115,7 @@ export function CandlestickChart({
       finally{if(!controller.signal.aborted)timer=setTimeout(run,45000);}
     }
     void run();return()=>{controller.abort();clearTimeout(timer);};
-  },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime]);
+  },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime,symbol.assetClass]);
   const active=enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
   const forecast=useMemo(()=>active?.advisors.kronos.status==="ready"?active.advisors.kronos.forecast??[]:[],[active]);
   const levels=useMemo(()=>active?[{label:"Support",price:active.advisors.dayTrader.metrics.support,color:"#9ca3af"},{label:"Resistance",price:active.advisors.dayTrader.metrics.resistance,color:"#f0b90b"},...(active.plan?.allowed?[{label:"Entry",price:active.plan.entry,color:"#60a5fa"},{label:"SL",price:active.plan.stopLoss,color:"#ea3943"},{label:"TP",price:active.plan.takeProfit,color:"#16c784"}]:[])].filter(l=>Number.isFinite(l.price)&&l.price>0):[],[active]);
