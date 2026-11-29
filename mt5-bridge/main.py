@@ -715,7 +715,10 @@ def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: s
         latest = mt5.positions_get(ticket=p.ticket)
         if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
             raise HTTPException(409, "Position or quote changed")
+        request["comment"] = "ztc" + secrets.token_hex(10)
         journal, mutation = reserve_position_mutation(account, p, "close", request)
+        if not 0 <= time.time()-tick.time <= 5:
+            return {"status":"unknown","positionTicket":positionTicket}
         try:
             result = mt5.order_send(request)
             if result is None or result.retcode != mt5.TRADE_RETCODE_DONE or not result.deal:
@@ -773,6 +776,8 @@ def protect_demo(positionTicket: str, expectedIdentifier: str, stopLoss: float, 
         if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].sl!=p.sl or latest[0].tp!=p.tp or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
             raise HTTPException(409, "Position changed; refresh")
         journal, mutation = reserve_position_mutation(account, p, "protect", req)
+        if not 0 <= time.time()-tick.time <= 5:
+            return {"status":"unknown","positionTicket":positionTicket}
         try:
             result=mt5.order_send(req)
             after=mt5.positions_get(ticket=p.ticket)
@@ -801,3 +806,40 @@ def reserve_position_mutation(account, position, kind, payload):
 def confirm_position_mutation(path, mutation, evidence):
     from position_mutations import confirm
     confirm(path,mutation,evidence)
+
+
+@app.post("/reconcile-position-mutations", dependencies=[Depends(authenticate), Depends(authenticate_recovery)])
+def reconcile_position_mutations():
+    from position_mutations import pending, confirm
+    from datetime import datetime, timezone
+    path=os.getenv("MT5_REQUEST_LEDGER_PATH","")
+    if not path:
+        raise HTTPException(503,"Mutation journal unavailable")
+    results=[]
+    with broker() as account:
+        for row in pending(path,str(account.login),account.server):
+            evidence=None
+            try:
+                p=row["payload"]
+                positions=mt5.positions_get()
+                if positions is None:
+                    raise ValueError("Position lookup unavailable")
+                active=[v for v in positions if str(v.identifier)==row["identifier"]]
+                if row["kind"]=="close" and not active and p.get("comment"):
+                    deals=mt5.history_deals_get(position=int(row["identifier"]))
+                    created=datetime.fromisoformat(row["createdAt"]).replace(tzinfo=timezone.utc).timestamp()
+                    matches=[d for d in (deals or []) if d.comment==p["comment"] and d.time>=created
+                             and d.entry==mt5.DEAL_ENTRY_OUT and str(d.position_id)==row["identifier"]
+                             and d.symbol==p["symbol"] and d.type==p["type"] and abs(d.volume-p["volume"])<1e-9 and d.ticket>0]
+                    if len(matches)==1:
+                        evidence={"status":"confirmed","dealId":str(matches[0].ticket),"positionTicket":row["ticket"]}
+                elif row["kind"]=="protect" and len(active)==1:
+                    v=active[0]
+                    if str(v.ticket)==row["ticket"] and v.symbol==p["symbol"] and abs(v.sl-p["sl"])<1e-9 and abs(v.tp-p["tp"])<1e-9:
+                        evidence={"status":"confirmed","positionTicket":row["ticket"],"stopLoss":v.sl,"takeProfit":v.tp,"basis":"observed broker state"}
+                if evidence:
+                    confirm(path,row["id"],evidence)
+            except Exception:
+                evidence=None
+            results.append({"id":row["id"],"positionTicket":row["ticket"],"status":"confirmed" if evidence else "unresolved"})
+    return {"results":results}
