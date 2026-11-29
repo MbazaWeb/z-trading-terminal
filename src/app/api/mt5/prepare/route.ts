@@ -25,10 +25,10 @@ export async function GET(request: Request) {
     const fresh=await getBridgeMarket(symbol);
     const quote={bid:fresh.bid,ask:fresh.ask,observedAt:fresh.observedAt};
     const evidence={...native,observedAt:fresh.observedAt,candles:fresh.candles,quote:{kind:"bid_ask" as const,bid:fresh.bid,ask:fresh.ask}};
-    const local=nativeConsensus(native,["momentum","reverter","breakout","multiIndicator","risk","stopLoss","stopWin"]);
+    const local=nativeConsensus(native,["momentum","reverter","breakout","strategy","risk","stopLoss","stopWin"]);
     const consensus=advisoryConsensus(local.candidates,advisors.dayTrader.action,advisors.kronos.status==="ready"?advisors.kronos.action as "BUY"|"SELL"|"HOLD":null);
-    const base={symbol,side,quote,consensus,analysisTimeframe:"1m",balance:account.balance,equity:account.equity,currency:account.currency,advisors,executable:false};
-    if(fresh.candles.at(-1)?.time!==market.candles.at(-1)?.time) return reply({...base,reason:"New candle arrived; refresh analysis"});
+    const base={symbol,side,quote,consensus,inputLastTimestamp:market.candles.at(-1)?.time,analysisTimeframe:"1m",balance:account.balance,equity:account.equity,currency:account.currency,advisors,executable:false};
+    if(fresh.candles.at(-1)?.time!==market.candles.at(-1)?.time) return reply({error:"New candle arrived; refresh analysis",executable:false},409);
     try {
       const plan=await nativeRiskPlan(evidence,side);
       if(!plan.allowed) return reply({...base,plan,reason:plan.reason});
