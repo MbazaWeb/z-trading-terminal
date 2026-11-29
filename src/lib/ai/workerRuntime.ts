@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor, autoProtectPosition } from "@/lib/mt5BridgeServer";
 import { publishAdvisorTelemetry } from "./advisorTelemetry";
+import { recoverExitSettlements } from "@/lib/execution/exitRecoveryWorker";
 import { collectExitSignals } from "./exitSignalWorker";
 import { runWorkerService } from "./workerService";
 
@@ -37,12 +38,14 @@ export async function startWorker(signal: AbortSignal) {
     await runWorkerService({
       db, signal, symbols,
       prepareAuthorization: async (fence) => {
-        if (process.env.MT5_POSITION_RECOVERY_ENABLED === "true" || process.env.MT5_AUTO_PROTECTION_ENABLED === "true") {
+        if (process.env.MT5_POSITION_RECOVERY_ENABLED === "true" || process.env.MT5_AUTO_PROTECTION_ENABLED === "true" || process.env.MT5_AUTO_EXIT_ENABLED === "true" || process.env.ZT_EXIT_RECOVERY_ENABLED === "true") {
           const recovery=await reconcilePositionMutations();
           const unresolved=recovery.results.filter(r=>r.status==="unresolved").length;
           console.log(JSON.stringify({event:"position-recovery",confirmed:recovery.results.length-unresolved,unresolved}));
           if(unresolved) throw new Error("Unresolved position mutations; new worker orders paused");
         }
+        const exitRecovery=process.env.ZT_EXIT_RECOVERY_ENABLED==="true"||process.env.MT5_AUTO_EXIT_ENABLED==="true";
+        if(exitRecovery)await recoverExitSettlements(db,userId,loginid,account.server,fence.signal);
         const portfolio=await getPortfolioMonitor();
         if(process.env.MT5_AUTO_PROTECTION_ENABLED==="true"){
           if(process.env.MT5_DEMO_EXECUTION!=="true")throw new Error("Automatic protection requires demo release");
@@ -66,6 +69,7 @@ export async function startWorker(signal: AbortSignal) {
           throw new Error("Portfolio risk unavailable or exhausted; new orders paused");
         await warmBridgeAuthorization();
         if(process.env.ZT_EXIT_ADVISORY_ENABLED==="true")await collectExitSignals(db,userId,loginid,fence.signal,fence);
+        if(exitRecovery)await recoverExitSettlements(db,userId,loginid,account.server,fence.signal);
       },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
       onStatus: async status => {
