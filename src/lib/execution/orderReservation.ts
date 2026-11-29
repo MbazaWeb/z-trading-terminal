@@ -30,7 +30,7 @@ export async function transitionOrder(db: PrismaClient, scope: Scope, id: string
 }
 
 export async function reserveWorkerOrder(db: PrismaClient, scope: Scope, input: {
-  signalKey:string; instanceId:string; generation:string; controlsRevision:string;
+  signalKey:string; instanceId:string; generation:string; controlsRevision:string; decisionEvidence?:unknown;
   order: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number};
 }) {
   if (scope.provider !== "metatrader" || !scope.accountId.trim() ||
@@ -45,8 +45,8 @@ export async function reserveWorkerOrder(db: PrismaClient, scope: Scope, input: 
   const id = randomUUID();
   return db.$transaction(async tx => {
     const rows = await tx.$queryRaw<{id:string}[]>`
-      INSERT INTO private.execution_reservations(id,user_id,provider,account_id,signal_key,worker_instance_id,worker_generation,controls_revision,order_payload,authorization_expires_at)
-      SELECT ${id}::uuid,l.user_id,${scope.provider},${scope.accountId},${input.signalKey},l.instance_id,l.generation,c.revision,${payload}::jsonb,LEAST(l.expires_at,clock_timestamp()+interval '15 seconds')
+      INSERT INTO private.execution_reservations(id,user_id,provider,account_id,signal_key,worker_instance_id,worker_generation,controls_revision,order_payload,authorization_expires_at,decision_evidence)
+      SELECT ${id}::uuid,l.user_id,${scope.provider},${scope.accountId},${input.signalKey},l.instance_id,l.generation,c.revision,${payload}::jsonb,LEAST(l.expires_at,clock_timestamp()+interval '15 seconds'),${JSON.stringify(input.decisionEvidence??null)}::jsonb
       FROM private.worker_leases l
       JOIN private.ai_controls c ON c.user_id=l.user_id
       WHERE l.user_id=${scope.userId}::uuid AND l.instance_id=${input.instanceId}::uuid
