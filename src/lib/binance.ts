@@ -18,7 +18,7 @@ export { SYMBOLS };
 export type { BinanceSymbol } from "@/lib/markets/public-registry";
 
 export function findSymbol(id: string) {
-  return SYMBOLS.find((symbol) => symbol.id === id) ?? SYMBOLS[0];
+  return PUBLIC_SYMBOLS.find((symbol) => symbol.id === id) ?? SYMBOLS[0];
 }
 
 export interface MarketStatus {
@@ -115,6 +115,7 @@ export async function fetchRecentTrades(
 export async function fetchAllTickers(): Promise<Map<string, TickerStats>> {
   const results = await Promise.all(
     PUBLIC_SYMBOLS.map(async (symbol) => {
+      if (!isMarketOpen(symbol.assetClass)) return null;
       try {
         return [symbol.id, await fetchTicker(symbol.id)] as const;
       } catch (error) {
