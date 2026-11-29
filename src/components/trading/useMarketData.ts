@@ -223,6 +223,34 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
     return()=>{ac.abort();clearInterval(timer);};
   },[activeSymbol.id,timeframe]);
 
+  // Native quotes are independent of historical candles and public feeds.
+  useEffect(()=>{
+    if(!activeSymbol.id.startsWith("mt5:"))return;
+    const ac=new AbortController();
+    let busy=false;
+    const symbol=activeSymbol.id.slice(4);
+    async function refresh(){
+      if(busy||ac.signal.aborted)return;
+      busy=true;
+      try{
+        const r=await fetch("/api/mt5/quote?"+new URLSearchParams({symbol}),{signal:ac.signal,cache:"no-store"});
+        if(!r.ok)throw new Error("Broker quote unavailable");
+        const q=await r.json();
+        if(q.symbol!==symbol||!Number.isFinite(q.bid)||!Number.isFinite(q.ask)||q.bid<=0||q.ask<q.bid||!Number.isFinite(q.observedAt)||q.observedAt>Date.now())throw new Error("Invalid broker quote");
+        if(ac.signal.aborted)return;
+        const fresh=q.fresh===true&&Date.now()-q.observedAt<=60000;
+        setStats({...EMPTY_STATS,lastPrice:q.bid,bid:q.bid,ask:q.ask,observedAt:q.observedAt,quoteFresh:fresh});
+        setLivePrice(fresh?q.bid:0);
+        setLastPriceDirection(fresh?(q.bid>prevPriceRef.current?"up":q.bid<prevPriceRef.current?"down":"flat"):"flat");
+        prevPriceRef.current=fresh?q.bid:0;
+      }catch{if(!ac.signal.aborted){setLivePrice(0);setStats(EMPTY_STATS);setLastPriceDirection("flat");}}
+      finally{busy=false;}
+    }
+    void refresh();
+    const timer=setInterval(refresh,5000);
+    return()=>{ac.abort();clearInterval(timer);};
+  },[activeSymbol.id]);
+
   // Poll ticker every 5s — keeps the live price + 24h stats fresh.
   useEffect(() => {
     const id = setInterval(async () => {
