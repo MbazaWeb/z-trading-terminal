@@ -174,7 +174,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         const [c, t, ob, rt] = await Promise.all([
           activeSymbol.id.startsWith("mt5:") ? fetch("/api/mt5/candles?"+new URLSearchParams({symbol:activeSymbol.id.slice(4),interval:timeframe.toLowerCase(),limit:"150"}),{cache:"no-store"}).then(async r=>{if(!r.ok)throw new Error("Broker history unavailable");return await r.json() as Candle[];}) : fetchCandles(activeSymbol.id, timeframe, 150),
           !activeSymbol.id.startsWith("mt5:") && isSymbolMarketOpen(activeSymbol) ? fetchTicker(activeSymbol.id).catch(()=>null) : Promise.resolve(null),
-          activeSymbol.assetClass === "crypto"
+          !activeSymbol.id.startsWith("mt5:") && activeSymbol.assetClass === "crypto"
             ? fetchOrderBook(activeSymbol.id, 20)
             : Promise.resolve(EMPTY_ORDER_BOOK),
           activeSymbol.assetClass === "crypto"
@@ -207,6 +207,21 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
       cancelled = true;
     };
   }, [activeSymbol.id, timeframe]);
+
+  useEffect(()=>{
+    if(!activeSymbol.id.startsWith("mt5:"))return;
+    const ac=new AbortController();
+    let busy=false;
+    const timer=setInterval(async()=>{
+      if(busy)return;
+      busy=true;
+      try{
+        const r=await fetch("/api/mt5/candles?"+new URLSearchParams({symbol:activeSymbol.id.slice(4),interval:timeframe.toLowerCase(),limit:"150"}),{signal:ac.signal,cache:"no-store"});
+        if(r.ok){const rows=await r.json() as Candle[];if(!ac.signal.aborted)setCandles(rows);}
+      }catch{/* retain last confirmed history */}finally{busy=false;}
+    },15000);
+    return()=>{ac.abort();clearInterval(timer);};
+  },[activeSymbol.id,timeframe]);
 
   // Poll ticker every 5s — keeps the live price + 24h stats fresh.
   useEffect(() => {
@@ -245,7 +260,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
 
   // Poll order book every 3s.
   useEffect(() => {
-    if (activeSymbol.assetClass !== "crypto") return;
+    if (activeSymbol.id.startsWith("mt5:") || activeSymbol.assetClass !== "crypto") return;
     const id = setInterval(async () => {
       try {
         const ob = await fetchOrderBook(activeSymbol.id, 20);
