@@ -127,7 +127,7 @@ export function Header({
   // open / closed badge without re-computing per render.
   const enriched = useMemo(
     () =>
-      symbols.map((s) => {
+      symbols.filter(s=>!s.id.startsWith("mt5:")).map((s) => {
         const status = {
           open:
             s.id === activeSymbol.id && activeMarketOpen !== undefined
@@ -230,9 +230,9 @@ export function Header({
               {brokerStatus&&<p className="text-xs text-muted-foreground">{brokerStatus}</p>}
               <div className="max-h-48 overflow-y-auto">
                 {brokerSymbols.filter(s=>(s.symbol+" "+s.description).toLowerCase().includes(query.toLowerCase())).map(s=>{
-                  const ready=s.configuredForAnalysis&&symbols.some(p=>p.id===s.symbol&&p.assetClass!=="crypto");
-                  return <DropdownMenuItem key={s.symbol} disabled={!ready} onSelect={()=>onSelectSymbol(s.symbol)} className="flex flex-col items-start text-xs">
-                    <span>{s.symbol} · {s.description}</span><span className="text-muted-foreground">{ready?"Chart available":"Discovered — chart integration pending"}{s.tradeMode===4?"":" · Restricted by broker"}</span>
+                  const ready=s.tradeMode!==0&&symbols.some(p=>p.id==="mt5:"+s.symbol);
+                  return <DropdownMenuItem key={s.symbol} disabled={!ready} onSelect={()=>onSelectSymbol("mt5:"+s.symbol)} className="flex flex-col items-start text-xs">
+                    <span>{s.symbol} · {s.description}</span><span className="text-muted-foreground">{ready?"Chart available":"Chart unavailable"}{s.tradeMode===4?"":" · Restricted by broker"}</span>
                   </DropdownMenuItem>;
                 })}
               </div>
