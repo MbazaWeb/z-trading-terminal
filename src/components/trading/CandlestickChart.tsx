@@ -86,7 +86,7 @@ function formatAxisTime(time: number, tf: Timeframe): string {
 
 export function CandlestickChart({
   analyzerEnabled,
-  candles,
+  candles: allCandles,
   symbol,
   timeframe,
   chartType,
@@ -99,7 +99,16 @@ export function CandlestickChart({
   const [enabled,setEnabled]=useState(false);
   const [direction,setDirection]=useState<"buy"|"sell">("buy");
   const [message,setMessage]=useState("");
-  const lastTime=candles.at(-1)?.time;
+  const [visibleCount,setVisibleCount]=useState(100);
+  const [anchor,setAnchor]=useState<number|null>(null);
+  const end=anchor===null?allCandles.length:allCandles.findIndex(c=>c.time>anchor);
+  const stop=end<0?allCandles.length:end;
+  const start=Math.max(0,stop-visibleCount);
+  const candles=useMemo(()=>allCandles.slice(start,stop),[allCandles,start,stop]);
+  const lastTime=allCandles.at(-1)?.time;
+  const zoom=(factor:number)=>{setVisibleCount(n=>Math.max(10,Math.min(Math.max(10,allCandles.length),Math.round(n*factor))));setHover(null);};
+  const pan=(direction:number)=>{const i=Math.max(Math.min(visibleCount,allCandles.length),Math.min(allCandles.length,stop+direction*Math.max(1,Math.floor(visibleCount/4))));setAnchor(i>=allCandles.length?null:allCandles[i-1]?.time??null);setHover(null);};
+  useEffect(()=>{setAnchor(null);setHover(null);},[symbol.id,timeframe]);
   useEffect(()=>{
     if(!enabled||!analyzerEnabled||timeframe!=="1m"||!lastTime)return;
     if(!isMarketOpen(symbol.assetClass)){setAnalysis(null);setMessage("Market closed — live analysis resumes when market opens");return;}
@@ -116,7 +125,7 @@ export function CandlestickChart({
     }
     void run();return()=>{controller.abort();clearTimeout(timer);};
   },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime,symbol.assetClass]);
-  const active=enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
+  const active=anchor===null&&enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
   const forecast=useMemo(()=>active?.advisors.kronos.status==="ready"?active.advisors.kronos.forecast??[]:[],[active]);
   const levels=useMemo(()=>active?[{label:"Support",price:active.advisors.dayTrader.metrics.support,color:"#9ca3af"},{label:"Resistance",price:active.advisors.dayTrader.metrics.resistance,color:"#f0b90b"},...(active.plan?.allowed?[{label:"Entry",price:active.plan.entry,color:"#60a5fa"},{label:"SL",price:active.plan.stopLoss,color:"#ea3943"},{label:"TP",price:active.plan.takeProfit,color:"#16c784"}]:[])].filter(l=>Number.isFinite(l.price)&&l.price>0):[],[active]);
   const { ref, width, height } = useElementSize<HTMLDivElement>();
@@ -184,7 +193,7 @@ export function CandlestickChart({
 
   const count = candles.length;
   const slot = count > 0 ? plotW / (count+forecast.length) : 0;
-  const candleW = Math.max(Math.min(slot * 0.66, 14), 1.5);
+  const candleW = Math.max(Math.min(slot * 0.66, 40), 1.5);
 
   const candleX = useCallback(
     (i: number) => leftPad + slot * (i + 0.5),
@@ -192,7 +201,7 @@ export function CandlestickChart({
   );
 
   // SMA series.
-  const closes = useMemo(() => candles.map((c) => c.close), [candles]);
+  const closes = useMemo(() => allCandles.map((c) => c.close), [allCandles]);
   const sma7 = useMemo(
     () => (indicators.sma7 ? sma(closes, 7) : []),
     [indicators.sma7, closes],
@@ -209,10 +218,10 @@ export function CandlestickChart({
   function smaPath(series: (number | null)[]): string {
     let d = "";
     let started = false;
-    for (let i = 0; i < series.length; i++) {
+    for (let i = start; i < stop; i++) {
       const v = series[i];
       if (v == null) continue;
-      const x = candleX(i);
+      const x = candleX(i-start);
       const y = priceToY(v);
       d += `${started ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)} `;
       started = true;
@@ -325,6 +334,14 @@ export function CandlestickChart({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1 rounded border border-[var(--panel-border)] p-1 text-xs">
+            <button type="button" aria-label="Zoom in" title="Zoom in" onClick={()=>zoom(.75)} className="px-2 py-1">+</button>
+            <button type="button" aria-label="Zoom out" title="Zoom out" onClick={()=>zoom(1.33)} className="px-2 py-1">−</button>
+            <button type="button" aria-label="Earlier candles" onClick={()=>pan(-1)} className="px-2 py-1">←</button>
+            <button type="button" aria-label="Later candles" onClick={()=>pan(1)} className="px-2 py-1">→</button>
+            <button type="button" onClick={()=>{setAnchor(null);setVisibleCount(100);setHover(null);}} className="px-2 py-1">Reset</button>
+            <span className="text-muted-foreground">{candles.length} bars · {anchor===null?"Latest":"History"}</span>
+          </div>
           {/* Chart type toggle */}
           <div className="flex items-center rounded-md border border-[var(--panel-border)] bg-[#0a0e17] p-0.5">
             {(["candles", "line", "area"] as ChartType[]).map((t) => (
@@ -527,7 +544,7 @@ export function CandlestickChart({
                 const color = up ? "#16c784" : "#ea3943";
                 return (
                   <rect
-                    key={`vol-${i}`}
+                    key={`vol-${c.time}`}
                     x={x - candleW / 2}
                     y={y}
                     width={candleW}
@@ -551,7 +568,7 @@ export function CandlestickChart({
                 const bodyTop = Math.min(yOpen, yClose);
                 const bodyH = Math.max(Math.abs(yClose - yOpen), 1);
                 return (
-                  <g key={`c-${i}`}>
+                  <g key={`c-${c.time}`}>
                     <line
                       x1={x}
                       y1={yHigh}
