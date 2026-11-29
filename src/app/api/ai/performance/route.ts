@@ -4,7 +4,7 @@ import {db} from "@/lib/db";
 import {getBridgeAccount} from "@/lib/mt5BridgeServer";
 import {buildPerformanceFeedback} from "@/lib/agents/performanceFeedback";
 export const dynamic="force-dynamic";
-export async function GET(){
+export async function GET(request:Request){
  const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
  try{
  const s=await requireAuth();
@@ -16,6 +16,11 @@ export async function GET(){
  FROM private.position_performance WHERE user_id=${s.userId}::uuid AND account_id=${a.login} AND broker_server=${a.server}
  ORDER BY settled_at DESC,position_id DESC LIMIT 1001`;
  const trades=rows.slice(0,1000).map(r=>({id:r.id,strategy:r.strategy,currency:r.currency,netPnl:Number(r.net),settledAt:r.settledAt.getTime()}));
+ if(new URL(request.url).searchParams.get("format")==="csv"){
+ const cell=(v:unknown)=>{let t=String(v??"");if(/^[\s]*[=+@-]|^[\t\r\n]/.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"';};
+ const csv=[["Position","Strategy","Currency","Net P&L","Settlement UTC"],...rows.slice(0,1000).map(r=>[r.id,r.strategy,r.currency,r.net,r.settledAt.toISOString()])].map(r=>r.map(cell).join(",")).join("\r\n");
+ return new Response("\uFEFF"+csv,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=verified-performance.csv","Cache-Control":"no-store","X-Report-Truncated":String(rows.length>1000)}});
+ }
  return reply({feedback:buildPerformanceFeedback({trades,agentOutcomes:[],losses:[]}),sampleSize:trades.length,truncated:rows.length>1000,agentEvidenceAvailable:false,lossEvidenceAvailable:false});
  }catch{return reply({error:"Verified performance unavailable"},503);}
 }
