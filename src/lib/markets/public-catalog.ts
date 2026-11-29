@@ -3,7 +3,7 @@ import type { PublicMarketSymbol } from "./types";
 export const PUBLIC_MARKET_SYMBOLS: PublicMarketSymbol[] = [
   {
     id: "PAXGUSDT",
-    displayName: "XAU/USD",
+    displayName: "PAXG/USDT",
     assetClass: "crypto",
     quoteCurrency: "USD",
     tickSize: 0.01,
