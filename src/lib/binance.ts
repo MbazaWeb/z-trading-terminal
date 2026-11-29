@@ -60,7 +60,7 @@ async function requestJson<T>(path: string): Promise<T> {
   const response = await fetch(path, { cache: "no-store" });
   const body = (await response.json()) as T & { error?: string };
   if (!response.ok) {
-    throw new Error(body.error ?? `Market data request failed (${response.status})`);
+    throw Object.assign(new Error(body.error ?? `Market data request failed (${response.status})`), { status: response.status });
   }
   return body;
 }
@@ -117,7 +117,7 @@ export async function fetchAllTickers(): Promise<Map<string, TickerStats>> {
       try {
         return [symbol.id, await fetchTicker(symbol.id)] as const;
       } catch (error) {
-        console.error(`Failed to load ticker for ${symbol.id}`, error);
+        if (!(error instanceof Error && "status" in error && [401,403,503].includes(Number(error.status)))) console.warn(`Ticker unavailable: ${symbol.id}`);
         return null;
       }
     }),
