@@ -863,3 +863,30 @@ def reconcile_position_mutations():
                 evidence=None
             results.append({"id":row["id"],"positionTicket":row["ticket"],"status":"confirmed" if evidence else "unresolved"})
     return {"results":results}
+
+
+@app.get("/portfolio-monitor", dependencies=[Depends(authenticate)])
+def portfolio_monitor():
+    with broker() as account:
+        positions=mt5.positions_get()
+        if positions is None:
+            raise HTTPException(503,"Positions unavailable")
+        rows=[]
+        for p in positions:
+            tick=mt5.symbol_info_tick(p.symbol)
+            fresh=tick is not None and 0 <= time.time()-tick.time <= 10
+            buy=p.type==mt5.POSITION_TYPE_BUY
+            price=(tick.bid if buy else tick.ask) if fresh else None
+            protected=bool(price and math.isfinite(p.sl) and p.sl>0 and
+                           (p.sl<price if buy else p.sl>price))
+            rows.append({"identifier":str(p.identifier),"ticket":str(p.ticket),
+                         "symbol":p.symbol,"volume":p.volume,"floatingPnl":p.profit+p.swap,
+                         "stopLoss":p.sl,"takeProfit":p.tp,"quoteFresh":fresh,"protected":protected})
+        risk=None
+        try:
+            risk=account_risk()
+        except HTTPException:
+            pass
+        return {"login":str(account.login),"server":account.server,"currency":account.currency,
+                "equity":account.equity,"positions":rows,"risk":risk,
+                "observedAt":int(time.time()*1000),"executable":False}
