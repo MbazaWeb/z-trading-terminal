@@ -1042,3 +1042,21 @@ def position_settlement(positionId: str):
                 "exitDealIds":[str(d.ticket) for d in exits],"netPnl":math.fsum(amounts.values()),
                 "amounts":amounts,"openedAt":int(entry.time_msc),"settledAt":int(exits[-1].time_msc),
                 "durationMs":int(exits[-1].time_msc-entry.time_msc),"brokerExitReason":int(exits[-1].reason)}
+
+
+@app.get("/closed-position-identities", dependencies=[Depends(authenticate),Depends(authenticate_recovery)])
+def closed_position_identities():
+    from datetime import datetime, timezone, timedelta
+    with broker() as account:
+        now=datetime.now(timezone.utc)
+        deals=mt5.history_deals_get(now-timedelta(days=30),now)
+        positions=mt5.positions_get()
+        if deals is None or positions is None:
+            raise HTTPException(503,"Broker history unavailable")
+        active={p.identifier for p in positions}
+        closed={}
+        for d in deals:
+            if d.entry==mt5.DEAL_ENTRY_OUT and d.position_id>0 and d.position_id not in active:
+                closed[d.position_id]=max(closed.get(d.position_id,0),d.time_msc)
+        ids=[str(k) for k in sorted(closed,key=lambda k:(closed[k],k))]
+        return {"login":str(account.login),"server":account.server,"positionIds":ids[:5000],"truncated":len(ids)>5000,"lookbackDays":30}
