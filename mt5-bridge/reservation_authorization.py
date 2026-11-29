@@ -1,6 +1,7 @@
 """Read-only reservation verification. No broker submission or state mutation."""
 import json
 import math
+import os
 from uuid import UUID
 
 QUERY = """
@@ -15,8 +16,8 @@ SELECT EXISTS (
  AND r.authorization_expires_at > clock_timestamp()
  AND NOT c.emergency_stop
  AND c.revision = r.controls_revision
- AND ((r.authorization_kind = 'manual' AND r.worker_instance_id IS NULL AND r.worker_generation IS NULL)
- OR (r.authorization_kind = 'worker'
+ AND ((r.authorization_kind = 'manual' AND %s::boolean AND r.worker_instance_id IS NULL AND r.worker_generation IS NULL)
+ OR (r.authorization_kind = 'worker' AND %s::boolean
  AND l.instance_id = r.worker_instance_id
  AND l.generation = r.worker_generation
  AND l.expires_at > clock_timestamp()
@@ -38,7 +39,7 @@ def verify_reservation(connection, request_id, owner_id, account_id, order):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise ValueError("Invalid order parameters")
     with connection.cursor() as cursor:
-        cursor.execute(QUERY, (request_id, owner_id, str(account_id), json.dumps(payload, allow_nan=False)))
+        cursor.execute(QUERY, (request_id, owner_id, str(account_id), json.dumps(payload, allow_nan=False), os.getenv('MT5_MANUAL_EXECUTION_ENABLED') == 'true', os.getenv('ZT_WORKER_EXECUTION_ENABLED') == 'true'))
         row = cursor.fetchone()
     if row is None or row[0] is not True:
         raise PermissionError("Reservation authorization unavailable or expired")
