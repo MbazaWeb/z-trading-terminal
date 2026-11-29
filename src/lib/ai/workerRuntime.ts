@@ -45,8 +45,17 @@ export async function startWorker(signal: AbortSignal) {
         await warmBridgeAuthorization();
       },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
-      onStatus: status => {
+      onStatus: async status => {
         console.log(JSON.stringify({event:"worker-cycle",status}));
+        if(process.env.ZT_DECISION_LOG_ENABLED==="true"){
+          try{
+            for(const row of status.results){
+              const evidence=JSON.stringify(row.advisors??{});
+              await db.$executeRaw`INSERT INTO private.ai_decision_events(user_id,account_id,symbol,status,reason,evidence)
+                VALUES (${userId}::uuid,${loginid},${row.symbol},${row.status},${row.reason},${evidence}::jsonb)`;
+            }
+          }catch{console.error("Persistent decision log unavailable");}
+        }
         void publishAdvisorTelemetry(userId,loginid,status).catch(()=>console.error("Worker telemetry unavailable"));
       },
       onError: (error) => {
