@@ -759,9 +759,13 @@ def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: s
 
 @app.post("/protect-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
 def protect_demo(positionTicket: str, expectedIdentifier: str, stopLoss: float, takeProfit: float):
+    return modify_protection(positionTicket, expectedIdentifier, stopLoss, takeProfit, automatic=False)
+
+
+def modify_protection(positionTicket: str, expectedIdentifier: str, stopLoss: float, takeProfit: float, automatic: bool):
     import math
     import time
-    if os.getenv("MT5_MANUAL_PROTECTION_ENABLED") != "true":
+    if os.getenv("MT5_AUTO_PROTECTION_ENABLED" if automatic else "MT5_MANUAL_PROTECTION_ENABLED") != "true":
         raise HTTPException(403, "Protection modification disabled")
     if not all(v.isascii() and v.isdecimal() and 0 < int(v) < 2**64 for v in (positionTicket, expectedIdentifier)) or not all(math.isfinite(v) and v > 0 for v in (stopLoss,takeProfit)):
         raise HTTPException(400, "Invalid protection request")
@@ -788,6 +792,8 @@ def protect_demo(positionTicket: str, expectedIdentifier: str, stopLoss: float, 
             valid=False
         if not valid:
             raise HTTPException(409, "Levels invalid or stop loss would increase risk")
+        if automatic and (takeProfit != p.tp or stopLoss == p.sl):
+            raise HTTPException(409, "Automatic protection must tighten SL and preserve TP")
         req={"action":mt5.TRADE_ACTION_SLTP,"position":p.ticket,"symbol":p.symbol,"sl":stopLoss,"tp":takeProfit}
         check=mt5.order_check(req)
         if check is None or check.retcode!=0:
@@ -925,3 +931,31 @@ def position_protection_inputs():
                 "tickSize":spec.trade_tick_size,"minStopDistance":max(spec.trade_stops_level,spec.trade_freeze_level)*spec.point,
                 "quoteAgeMs":int((time.time()-tick.time)*1000)})
         return {"login":str(account.login),"server":account.server,"positions":rows,"observedAt":int(time.time()*1000),"executable":False}
+
+
+@app.post("/auto-protect-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
+def auto_protect_demo(positionTicket: str, expectedIdentifier: str):
+    if os.getenv("MT5_AUTO_PROTECTION_ENABLED")!="true":
+        raise HTTPException(403,"Automatic protection disabled")
+    with LOCK:
+        inputs=position_protection_inputs()
+        rows=[p for p in inputs["positions"] if p["ticket"]==positionTicket and p["identifier"]==expectedIdentifier]
+        if len(rows)!=1:
+            raise HTTPException(409,"Original risk evidence unavailable")
+        p=rows[0]
+        sign=1 if p["side"]=="buy" else -1
+        price=p["bid"] if sign==1 else p["ask"]
+        r=p["initialRiskDistance"]
+        gain=sign*(price-p["entry"])
+        cost=float(os.getenv("MT5_BREAK_EVEN_COST_DISTANCE","nan"))
+        if not math.isfinite(cost) or cost<0 or gain<r:
+            return {"status":"hold","reason":"Threshold or cost evidence unavailable"}
+        be=p["entry"]+sign*cost
+        desired=be if gain<2*r else (max(be,price-r) if sign==1 else min(be,price+r))
+        step=p["tickSize"]
+        distance=max(p["minStopDistance"]+step,step)
+        bounded=min(desired,price-distance) if sign==1 else max(desired,price+distance)
+        sl=(math.floor(bounded/step) if sign==1 else math.ceil(bounded/step))*step
+        if sign*(sl-p["stopLoss"])<step*0.999999 or sign*(sl-be)<-step*1e-8:
+            return {"status":"hold","reason":"No valid tighter stop"}
+        return modify_protection(positionTicket,expectedIdentifier,sl,p["takeProfit"],automatic=True)
