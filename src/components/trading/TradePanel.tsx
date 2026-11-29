@@ -100,6 +100,7 @@ interface BrokerTradeResponse {
 }
 
 interface NativeSetupResponse {
+  consensus?: {action:string};
   checked?: {brokerCheckPassed:boolean};
   manualEnabled?: boolean;
   quote?: { bid: number; ask: number };
@@ -134,6 +135,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   } | null>(null);
   const manualLock=useRef(false);
   const [manualStatus,setManualStatus]=useState("");
+  const [aiMode,setAiMode]=useState(false);
   const [manualBusy,setManualBusy]=useState(false);
   const [manualUnresolved,setManualUnresolved]=useState(false);
   const [setupRefresh,setSetupRefresh]=useState(0);
@@ -183,9 +185,9 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
 
   // Run the agent analysis whenever fresh candles arrive.
   useEffect(() => {
-    if (candles.length === 0 || stats.lastPrice === 0) return;
+    if (symbol.id.startsWith("mt5:") || candles.length === 0 || stats.lastPrice === 0) return;
     runAnalysis(candles, stats);
-  }, [candles, stats.lastPrice, runAnalysis]);
+  }, [candles, stats.lastPrice, runAnalysis, symbol.id]);
 
   const price = parseFloat(priceInput) || 0;
   const amount = parseFloat(amountInput) || 0;
@@ -251,7 +253,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
 
   async function confirmNative(){
     const p=activeNativeSetup?.plan;
-    if(manualLock.current||manualUnresolved||!nativeEligible||!activeNativeSetup?.manualEnabled||!activeNativeSetup.checked?.brokerCheckPassed||!p?.allowed||!p.volume||!p.stopLoss||!p.takeProfit)return;
+    if((aiMode&&activeNativeSetup?.consensus?.action!==side.toUpperCase())||manualLock.current||manualUnresolved||!nativeEligible||!activeNativeSetup?.manualEnabled||!activeNativeSetup.checked?.brokerCheckPassed||!p?.allowed||!p.volume||!p.stopLoss||!p.takeProfit)return;
     manualLock.current=true;
     setManualBusy(true);
     setManualStatus("Submitting to MT5...");
@@ -277,9 +279,10 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
     }
   }
 
-  function openSetup(direction: "buy" | "sell") {
+  function openSetup(direction: "buy" | "sell", ai=false) {
     if (isReadOnlyMarket && !nativeEligible) return;
     if(manualLock.current)return;
+    setAiMode(ai);
     if(!manualUnresolved)setManualStatus("");
     setSide(direction);
     setAnalysis(null);
@@ -574,7 +577,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
         </h2>
         <ModeBadge mode={isAuthenticated ? tradingMode : "paper"} />
       </div>
-      {isReadOnlyMarket && (
+      {isReadOnlyMarket && !nativeEligible && (
         <div
           title={readOnlyMessage}
           className="border-b border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-200"
@@ -618,7 +621,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
       )}
 
       <fieldset
-        disabled={isReadOnlyMarket}
+        disabled={isReadOnlyMarket && !nativeEligible}
         title={isReadOnlyMarket ? readOnlyMessage : undefined}
         className="contents"
       >
@@ -757,7 +760,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
         )}
 
         {/* Agent consensus panel */}
-        <AgentConsensusPanel
+        {nativeEligible ? <div className="space-y-2 rounded border p-2"><p className="text-xs">Native MT5 agent consensus</p><button type="button" disabled={manualBusy||manualUnresolved} onClick={()=>openSetup("buy",true)} className="w-full rounded border py-2">AI Trade Now — BUY analysis</button><button type="button" disabled={manualBusy||manualUnresolved} onClick={()=>openSetup("sell",true)} className="w-full rounded border py-2">AI Trade Now — SELL analysis</button></div> : <AgentConsensusPanel
 
           consensus={consensus}
           agentCount={agents.length}
@@ -768,7 +771,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
           symbolLabel={symbol.label}
           tradeButtonLabel={tradeButtonLabel}
           submissionKind={submission.kind}
-        />
+        />}
       </div>
       </fieldset>
 
@@ -809,6 +812,8 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
             </div>
             <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
               <h3 className="font-semibold">Strategy & risk</h3>
+              <p>Native consensus: {activeNativeSetup?.consensus?.action??"Unavailable"}</p>
+              {aiMode&&activeNativeSetup?.consensus?.action!==side.toUpperCase()&&<p>AI direction not approved — wait or refresh analysis.</p>}
               <p>
                 Kronos:{" "}
                 {activeNativeSetup?.advisors?.kronos.status === "ready"
@@ -833,7 +838,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
             </div>
             <p role="status" className="text-sm">{manualStatus}</p>
             <button type="button" disabled={manualBusy||manualUnresolved} onClick={()=>{setNativeSetup(null);setSetupRefresh(n=>n+1);}} className="w-full rounded border py-2 disabled:opacity-40">Refresh broker setup</button>
-            <button type="button" disabled={manualBusy||manualUnresolved||!activeNativeSetup?.manualEnabled||!activeNativeSetup?.checked?.brokerCheckPassed||!activeNativeSetup?.plan?.allowed} onClick={()=>void confirmNative()} className="w-full rounded-md py-2 disabled:opacity-40" style={{backgroundColor:sideColor}}>{manualBusy?"Submitting...":"Confirm "+side.toUpperCase()+" — MT5 demo"}</button>
+            <button type="button" disabled={(aiMode&&activeNativeSetup?.consensus?.action!==side.toUpperCase())||manualBusy||manualUnresolved||!activeNativeSetup?.manualEnabled||!activeNativeSetup?.checked?.brokerCheckPassed||!activeNativeSetup?.plan?.allowed} onClick={()=>void confirmNative()} className="w-full rounded-md py-2 disabled:opacity-40" style={{backgroundColor:sideColor}}>{manualBusy?"Submitting...":"Confirm "+side.toUpperCase()+" — MT5 demo"}</button>
           </div> : <div className="space-y-3">
             <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
               <h3 className="text-sm font-semibold">Trade details</h3>
