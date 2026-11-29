@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RefreshCw, Loader2, AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -100,6 +100,8 @@ interface BrokerTradeResponse {
 }
 
 interface NativeSetupResponse {
+  checked?: {brokerCheckPassed:boolean};
+  manualEnabled?: boolean;
   quote?: { bid: number; ask: number };
   balance?: number;
   currency?: string;
@@ -130,6 +132,11 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
     key: string;
     data: NativeSetupResponse;
   } | null>(null);
+  const manualLock=useRef(false);
+  const [manualStatus,setManualStatus]=useState("");
+  const [manualBusy,setManualBusy]=useState(false);
+  const [manualUnresolved,setManualUnresolved]=useState(false);
+  const [setupRefresh,setSetupRefresh]=useState(0);
   const [setupOpen, setSetupOpen] = useState(false);
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [priceInput, setPriceInput] = useState(() =>
@@ -240,10 +247,40 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
         }
       });
     return () => controller.abort();
-  }, [setupOpen, nativeEligible, nativeSetupKey, symbol.id, side]);
+  }, [setupOpen, nativeEligible, nativeSetupKey, symbol.id, side, setupRefresh]);
+
+  async function confirmNative(){
+    const p=activeNativeSetup?.plan;
+    if(manualLock.current||manualUnresolved||!nativeEligible||!activeNativeSetup?.manualEnabled||!activeNativeSetup.checked?.brokerCheckPassed||!p?.allowed||!p.volume||!p.stopLoss||!p.takeProfit)return;
+    manualLock.current=true;
+    setManualBusy(true);
+    setManualStatus("Submitting to MT5...");
+    const confirmationId=crypto.randomUUID();
+    try{
+      const r=await fetch("/api/mt5/trade",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmationId,symbol:symbol.id.replace(/^mt5:/,""),side,volume:p.volume,stopLoss:p.stopLoss,takeProfit:p.takeProfit,confirmed:true})});
+      const d=await r.json();
+      if(r.ok&&d.status==="confirmed"&&typeof d.brokerOrderId==="string"&&/^[1-9][0-9]*$/.test(d.brokerOrderId)){
+        setManualStatus("MT5 confirmed order #"+d.brokerOrderId);
+        toast.success("MT5 order confirmed");
+        void refreshBalance();
+      }else if(d.status==="unknown"||r.status>=500||r.ok){
+        setManualUnresolved(true);
+        setManualStatus("Order outcome unresolved. Check broker positions before another order.");
+      }else setManualStatus(d.error??"Order not authorized");
+    }catch{
+      setManualUnresolved(true);
+      setManualStatus("Connection interrupted. Order outcome unknown; do not retry.");
+    }finally{
+      setNativeSetup(null);
+      setManualBusy(false);
+      manualLock.current=false;
+    }
+  }
 
   function openSetup(direction: "buy" | "sell") {
     if (isReadOnlyMarket && !nativeEligible) return;
+    if(manualLock.current)return;
+    if(!manualUnresolved)setManualStatus("");
     setSide(direction);
     setAnalysis(null);
     setNativeSetup(null);
@@ -790,11 +827,13 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
               <p>
                 Risk plan:{" "}
                 {activeNativeSetup?.plan?.allowed
-                  ? "Calculated — execution not released"
+                  ? activeNativeSetup.manualEnabled && activeNativeSetup.checked?.brokerCheckPassed ? "Broker preflight passed" : "Calculated — execution unavailable"
                   : "Not approved"}
               </p>
             </div>
-            <button type="button" disabled className="w-full rounded-md py-2 opacity-40" style={{backgroundColor:sideColor}}>Confirm {side.toUpperCase()} — execution pending</button>
+            <p role="status" className="text-sm">{manualStatus}</p>
+            <button type="button" disabled={manualBusy||manualUnresolved} onClick={()=>{setNativeSetup(null);setSetupRefresh(n=>n+1);}} className="w-full rounded border py-2 disabled:opacity-40">Refresh broker setup</button>
+            <button type="button" disabled={manualBusy||manualUnresolved||!activeNativeSetup?.manualEnabled||!activeNativeSetup?.checked?.brokerCheckPassed||!activeNativeSetup?.plan?.allowed} onClick={()=>void confirmNative()} className="w-full rounded-md py-2 disabled:opacity-40" style={{backgroundColor:sideColor}}>{manualBusy?"Submitting...":"Confirm "+side.toUpperCase()+" — MT5 demo"}</button>
           </div> : <div className="space-y-3">
             <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
               <h3 className="text-sm font-semibold">Trade details</h3>
