@@ -6,19 +6,23 @@ from uuid import UUID
 QUERY = """
 SELECT EXISTS (
  SELECT 1 FROM private.execution_reservations r
- JOIN private.worker_leases l ON l.user_id = r.user_id
+ LEFT JOIN private.worker_leases l ON l.user_id = r.user_id
  JOIN private.ai_controls c ON c.user_id = r.user_id
  WHERE r.id = %s::uuid AND r.user_id = %s::uuid
  AND r.provider = 'metatrader' AND r.account_id = %s
  AND r.status = 'submitting'
  AND r.order_payload = %s::jsonb
  AND r.authorization_expires_at > clock_timestamp()
+ AND NOT c.emergency_stop
+ AND c.revision = r.controls_revision
+ AND ((r.authorization_kind = 'manual' AND r.worker_instance_id IS NULL AND r.worker_generation IS NULL)
+ OR (r.authorization_kind = 'worker'
  AND l.instance_id = r.worker_instance_id
  AND l.generation = r.worker_generation
  AND l.expires_at > clock_timestamp()
  AND c.revision = r.controls_revision
  AND c.running AND NOT c.emergency_stop
- AND c.enabled_agent_ids @> ARRAY['risk','stopLoss','stopWin']::text[]
+ AND c.enabled_agent_ids @> ARRAY['risk','stopLoss','stopWin']::text[]))
 )
 """
 
