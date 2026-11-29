@@ -251,7 +251,7 @@ export async function getPortfolioMonitor(){
  const {z}=await import("zod");
  const finite=z.number().finite();
  const data=z.object({login:z.string(),server:z.string(),currency:z.string(),equity:finite,
- positions:z.array(z.object({identifier:z.string(),ticket:z.string(),symbol:z.string(),volume:finite.positive(),floatingPnl:finite,stopLoss:finite,takeProfit:finite,quoteFresh:z.boolean(),protected:z.boolean()})),
+ positions:z.array(z.object({identifier:z.string(),ticket:z.string(),symbol:z.string(),side:z.enum(["buy","sell"]),volume:finite.positive(),floatingPnl:finite,stopLoss:finite,takeProfit:finite,quoteFresh:z.boolean(),protected:z.boolean()})),
  risk:z.object({openRisk:finite.nonnegative(),dailyRealizedPnl:finite,freeMargin:finite,equity:finite}).nullable(),
  observedAt:z.number().int(),executable:z.literal(false)}).parse(await bridgeRequest<unknown>("/portfolio-monitor"));
  if(data.login!==process.env.MT5_LOGIN?.trim()||data.server!==process.env.MT5_SERVER?.trim()||data.observedAt>Date.now()||Date.now()-data.observedAt>10000)throw new Error("Invalid portfolio monitoring snapshot");
