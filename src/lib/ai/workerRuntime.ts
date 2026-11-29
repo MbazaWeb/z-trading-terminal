@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor, autoProtectPosition } from "@/lib/mt5BridgeServer";
 import { publishAdvisorTelemetry } from "./advisorTelemetry";
-import { collectPositionPerformance } from "@/lib/execution/performanceCollector";
+import { collectPositionPerformance, collectBrokerHistory } from "@/lib/execution/performanceCollector";
 import { recoverExitSettlements } from "@/lib/execution/exitRecoveryWorker";
 import { collectExitSignals } from "./exitSignalWorker";
 import { runWorkerService } from "./workerService";
@@ -48,6 +48,7 @@ export async function startWorker(signal: AbortSignal) {
         const exitRecovery=process.env.ZT_EXIT_RECOVERY_ENABLED==="true"||process.env.MT5_AUTO_EXIT_ENABLED==="true";
         if(exitRecovery)await recoverExitSettlements(db,userId,loginid,account.server,fence.signal);
         if(process.env.ZT_PERFORMANCE_COLLECTION_ENABLED==="true")await collectPositionPerformance(db,userId,loginid,account.server,fence.signal);
+        if(process.env.ZT_PERFORMANCE_COLLECTION_ENABLED==="true")await collectBrokerHistory(db,userId,loginid,account.server,fence.signal);
         const portfolio=await getPortfolioMonitor();
         if(process.env.MT5_AUTO_PROTECTION_ENABLED==="true"){
           if(process.env.MT5_DEMO_EXECUTION!=="true")throw new Error("Automatic protection requires demo release");
