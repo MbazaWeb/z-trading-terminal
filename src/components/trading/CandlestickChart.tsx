@@ -125,6 +125,12 @@ export function CandlestickChart({
     }
     void run();return()=>{controller.abort();clearTimeout(timer);};
   },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime,symbol.assetClass]);
+  const historical=enabled&&analyzerEnabled&&candles.length>=50?(()=>{
+    const rows=candles.slice(-50),last=rows[rows.length-1];
+    const mean=(n:number)=>rows.slice(-n).reduce((sum,c)=>sum+c.close,0)/n;
+    const fast=mean(9),slow=mean(50);
+    return {time:last.time,trend:fast>slow?"Bullish":fast<slow?"Bearish":"Neutral",support:Math.min(...rows.slice(-20).map(c=>c.low)),resistance:Math.max(...rows.slice(-20).map(c=>c.high))};
+  })():null;
   const active=anchor===null&&enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id.replace(/^mt5:/,"")&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
   const forecast=useMemo(()=>active?.advisors.kronos.status==="ready"?active.advisors.kronos.forecast??[]:[],[active]);
   const levels=useMemo(()=>active?[{label:"Support",price:active.advisors.dayTrader.metrics.support,color:"#9ca3af"},{label:"Resistance",price:active.advisors.dayTrader.metrics.resistance,color:"#f0b90b"},...(active.plan?.allowed?[{label:"Entry",price:active.plan.entry,color:"#60a5fa"},{label:"SL",price:active.plan.stopLoss,color:"#ea3943"},{label:"TP",price:active.plan.takeProfit,color:"#16c784"}]:[])].filter(l=>Number.isFinite(l.price)&&l.price>0):[],[active]);
@@ -401,6 +407,7 @@ export function CandlestickChart({
 
       {<div className="flex flex-wrap items-center gap-3 border-b border-[var(--panel-border)] p-2 text-xs">
         <button type="button" className="rounded border px-3 py-1" onClick={()=>{setEnabled(v=>!v);setAnalysis(null);setMessage("Waiting for analysis");}}>{enabled?"Hide AI Analyzer":"AI Chart Analyzer"}</button>
+        {historical&&<span className="text-xs text-muted-foreground">Historical SMA analysis · {historical.trend} · Support {historical.support} · Resistance {historical.resistance} · {new Date(historical.time).toLocaleString()} · Not an execution signal</span>}
         {enabled&&<><select value={direction} onChange={e=>setDirection(e.target.value==="sell"?"sell":"buy")} className="bg-[#11161f]"><option value="buy">BUY setup</option><option value="sell">SELL setup</option></select><span>{!analyzerEnabled?"Select a native MT5 broker instrument; broker analysis requires an authenticated account":timeframe!=="1m"?"Select M1 for analysis":active?"Advisory only":message}</span>{active&&<><span>Kronos: {active.advisors.kronos.action}</span><span>Day Trader: {active.advisors.dayTrader.action}</span><strong>Consensus: {active.consensus.action}</strong></>}</>}
       </div>}
       {/* Chart canvas - flexes to fill available height */}
