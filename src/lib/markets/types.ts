@@ -51,6 +51,10 @@ export interface MarketTrade {
   side: "buy" | "sell";
 }
 
+export interface MarketProviderContext {
+  metaApiAccountId?: string;
+}
+
 export interface MarketProvider {
   id: string;
   supports(assetClass: AssetClass): boolean;
@@ -58,8 +62,12 @@ export interface MarketProvider {
     symbol: MarketSymbol,
     interval: string,
     limit: number,
+    context?: MarketProviderContext,
   ): Promise<Candle[]>;
-  fetchTicker(symbol: MarketSymbol): Promise<Ticker>;
+  fetchTicker(
+    symbol: MarketSymbol,
+    context?: MarketProviderContext,
+  ): Promise<Ticker>;
   fetchOrderBook?(symbol: MarketSymbol, depth: number): Promise<unknown>;
   fetchRecentTrades?(
     symbol: MarketSymbol,

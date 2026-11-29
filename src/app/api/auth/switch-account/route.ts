@@ -12,43 +12,63 @@ export async function POST(request: Request) {
     );
   }
 
+  let parsed: unknown;
   try {
-    const body = await request.json();
-
-    if (!body.accountId) {
-      return NextResponse.json({ error: "Broker accountId is required" }, { status: 400 });
-    }
-    const { data: account } = await supabaseAdmin
-      .from("broker_accounts")
-      .select("broker,account_number,server,account_type")
-      .eq("id", body.accountId)
-      .eq("user_id", session.userId)
-      .eq("connection_status", "connected")
-      .maybeSingle();
-    if (!account) return NextResponse.json({ error: "Invalid broker account" }, { status: 404 });
-    if (account.account_type !== body.accountType) {
-      return NextResponse.json({ error: "Account type mismatch" }, { status: 409 });
-    }
-
-    const response = NextResponse.json({
-      ok: true,
-      accountType: session.accountType,
-      tradingMode: session.tradingMode,
-      realTradingEnabled: false
-    });
-    setSessionCookie(response, {
-      userId: session.userId,
-      provider: account.broker === "mt5" ? "metatrader" : "deriv",
-      accountType: account.account_type,
-      tradingMode: account.account_type === "demo" ? "demo" : "real",
-      loginid: account.account_number,
-      issuedAt: new Date().toISOString(),
-    });
-    return response;
+    parsed = await request.json();
   } catch {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+
+  if (!parsed || typeof parsed !== "object") {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+  const body = parsed as { accountId?: unknown; accountType?: unknown };
+  if (
+    typeof body.accountId !== "string" ||
+    typeof body.accountType !== "string" ||
+    !["demo", "real"].includes(body.accountType)
+  ) {
     return NextResponse.json(
-      { error: "Invalid request" },
-      { status: 400 }
+      { error: "A valid broker accountId and accountType are required" },
+      { status: 400 },
     );
   }
+
+  const { data: account, error } = await supabaseAdmin
+    .from("broker_accounts")
+    .select("id,broker,account_number,server,account_type")
+    .eq("id", body.accountId)
+    .eq("user_id", session.userId)
+    .eq("connection_status", "connected")
+    .maybeSingle();
+  if (error) {
+    console.error("[switch-account] Broker account lookup failed");
+    return NextResponse.json(
+      { error: "Could not look up this broker account" },
+      { status: 500 },
+    );
+  }
+  if (!account) {
+    return NextResponse.json({ error: "Invalid broker account" }, { status: 404 });
+  }
+  if (account.account_type !== body.accountType) {
+    return NextResponse.json({ error: "Account type mismatch" }, { status: 409 });
+  }
+
+  const response = NextResponse.json({
+    ok: true,
+    accountType: account.account_type,
+    tradingMode: account.account_type === "demo" ? "demo" : "real",
+    realTradingEnabled: false,
+  });
+  setSessionCookie(response, {
+    userId: session.userId,
+    provider: account.broker === "mt5" ? "metatrader" : "deriv",
+    accountType: account.account_type,
+    tradingMode: account.account_type === "demo" ? "demo" : "real",
+    loginid: account.account_number,
+    brokerAccountId: account.broker === "mt5" ? account.id : undefined,
+    issuedAt: new Date().toISOString(),
+  });
+  return response;
 }

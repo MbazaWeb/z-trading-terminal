@@ -26,6 +26,7 @@ import { fetchMarketCandles } from "@/lib/markets/service";
 import { getSymbol } from "@/lib/markets/registry";
 import { isSymbolMarketOpen } from "@/lib/markets/hours";
 import type { Candle, TickerStats } from "@/components/trading/types";
+import type { MarketProviderContext } from "@/lib/markets/types";
 import { getAgentById, runAgentAnalysis } from "./registry";
 import { calculatePerformance, type PerformanceTrade } from "./performance";
 import type { AgentPerformance, AgentSignal } from "./types";
@@ -128,7 +129,12 @@ export async function backtestStrategy(
   symbol: string,
   interval: string,
   candles?: Candle[],
-  options?: { windowSize?: number; notional?: number; candleLimit?: number },
+  options?: {
+    windowSize?: number;
+    notional?: number;
+    candleLimit?: number;
+    providerContext?: MarketProviderContext;
+  },
 ): Promise<BacktestResult> {
   const entry = getAgentById(agentId);
   if (!entry) {
@@ -144,7 +150,13 @@ export async function backtestStrategy(
 
   const marketSymbol = getSymbol(symbol);
   const series =
-    candles ?? (await fetchMarketCandles(symbol, interval, candleLimit));
+    candles ??
+    (await fetchMarketCandles(
+      symbol,
+      interval,
+      candleLimit,
+      options?.providerContext,
+    ));
   if (series.length < windowSize + 5) {
     throw new Error(
       `Backtest requires at least ${windowSize + 5} candles, got ${series.length}.`,

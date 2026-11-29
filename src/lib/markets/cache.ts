@@ -43,12 +43,17 @@ export function candleCacheKey(
   symbol: string,
   interval: string,
   limit: number,
+  scope?: string,
 ): string {
-  return `${provider}:${symbol}:${interval}:${limit}`;
+  return `${provider}:${symbol}:${interval}:${limit}${scope ? `:${scope}` : ""}`;
 }
 
-export function tickerCacheKey(provider: string, symbol: string): string {
-  return `${provider}:${symbol}`;
+export function tickerCacheKey(
+  provider: string,
+  symbol: string,
+  scope?: string,
+): string {
+  return `${provider}:${symbol}${scope ? `:${scope}` : ""}`;
 }
 
 export function candleTtlMs(interval: string): number {

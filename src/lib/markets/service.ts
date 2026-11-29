@@ -2,7 +2,13 @@ import "./providers";
 import { cachedMarketData, candleCacheKey, candleTtlMs, tickerCacheKey, tickerTtlMs, withProviderConcurrency } from "./cache";
 import { MarketDataError } from "./errors";
 import { getProvider, getSymbol, listSymbols, toPublicMarketSymbol } from "./registry";
-import type { AssetClass, Candle, MarketTrade, Ticker } from "./types";
+import type {
+  AssetClass,
+  Candle,
+  MarketProviderContext,
+  MarketTrade,
+  Ticker,
+} from "./types";
 
 const ALLOWED_INTERVALS = new Set(["1m", "5m", "15m", "1h", "4h", "1d", "1w"]);
 
@@ -18,6 +24,7 @@ export async function fetchMarketCandles(
   symbolId: string,
   interval: string,
   limit: number,
+  context?: MarketProviderContext,
 ): Promise<Candle[]> {
   const symbol = getSymbol(symbolId);
   const provider = getProvider(symbol);
@@ -27,22 +34,32 @@ export async function fetchMarketCandles(
     symbol.providerSymbol,
     normalizedInterval,
     limit,
+    context?.metaApiAccountId,
   );
   return cachedMarketData(key, candleTtlMs(normalizedInterval), () =>
     withProviderConcurrency(provider.id, () =>
-      provider.fetchCandles(symbol, normalizedInterval, limit),
+      provider.fetchCandles(symbol, normalizedInterval, limit, context),
     ),
   );
 }
 
-export async function fetchMarketTicker(symbolId: string): Promise<Ticker> {
+export async function fetchMarketTicker(
+  symbolId: string,
+  context?: MarketProviderContext,
+): Promise<Ticker> {
   const symbol = getSymbol(symbolId);
   const provider = getProvider(symbol);
   return cachedMarketData(
-    tickerCacheKey(provider.id, symbol.providerSymbol),
+    tickerCacheKey(
+      provider.id,
+      symbol.providerSymbol,
+      context?.metaApiAccountId,
+    ),
     tickerTtlMs(provider.id),
     () =>
-      withProviderConcurrency(provider.id, () => provider.fetchTicker(symbol)),
+      withProviderConcurrency(provider.id, () =>
+        provider.fetchTicker(symbol, context),
+      ),
   );
 }
 

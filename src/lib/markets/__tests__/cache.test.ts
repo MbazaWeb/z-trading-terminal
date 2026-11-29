@@ -36,6 +36,15 @@ describe("market data cache", () => {
     expect(tickerTtlMs("twelvedata")).toBe(180_000);
   });
 
+  it("isolates MetaApi cache entries by provider account", () => {
+    expect(
+      candleCacheKey("metaapi", "EURUSD", "1h", 200, "account-a"),
+    ).not.toBe(candleCacheKey("metaapi", "EURUSD", "1h", 200, "account-b"));
+    expect(tickerCacheKey("metaapi", "EURUSD", "account-a")).not.toBe(
+      tickerCacheKey("metaapi", "EURUSD", "account-b"),
+    );
+  });
+
   it("backs off a provider after HTTP 429", async () => {
     vi.useFakeTimers();
     const delay = recordProviderRateLimit("test");

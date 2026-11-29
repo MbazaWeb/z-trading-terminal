@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import {
+  type SessionData,
   requireAuth,
   authErrorResponse,
 } from "@/lib/auth/session";
+import { marketDataErrorResponse } from "@/lib/markets/errors";
 import { backtestStrategy } from "@/lib/agents/backtest";
 import { getAgentById } from "@/lib/agents/registry";
+import { getSymbol } from "@/lib/markets/registry";
+import { getMetaApiMarketContext } from "@/lib/markets/user-account";
 
 /**
  * GET /api/agents/backtest?agentId=momentum&symbol=BTCUSDT&interval=15m
@@ -39,8 +43,9 @@ const ALLOWED_INTERVALS = new Set([
 ]);
 
 export async function GET(request: Request) {
+  let session: SessionData;
   try {
-    await requireAuth();
+    session = await requireAuth();
   } catch (err) {
     const { status, body } = authErrorResponse(err);
     return NextResponse.json(body, { status });
@@ -74,18 +79,26 @@ export async function GET(request: Request) {
   }
 
   try {
+    const marketSymbol = getSymbol(symbol);
+    const providerContext =
+      marketSymbol.provider === "metaapi"
+        ? await getMetaApiMarketContext(session)
+        : undefined;
     const result = await backtestStrategy(agentId, symbol, interval, undefined, {
       candleLimit,
       notional,
+      providerContext,
     });
     return NextResponse.json({ ok: true, result });
   } catch (err) {
+    const mapped = marketDataErrorResponse(err);
     return NextResponse.json(
       {
         ok: false,
-        error: err instanceof Error ? err.message : "Backtest failed",
+        error: mapped.body.error,
+        code: mapped.body.code,
       },
-      { status: 500 },
+      { status: mapped.status },
     );
   }
 }

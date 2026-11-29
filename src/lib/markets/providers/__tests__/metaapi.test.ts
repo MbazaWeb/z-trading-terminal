@@ -14,10 +14,7 @@ import { getSymbol } from "../../registry";
 import { metaApiProvider } from "../metaapi";
 
 beforeEach(() => {
-  mocks.readMetaApiConfig.mockReturnValue({
-    token: "test",
-    accountId: "test-account",
-  });
+  mocks.readMetaApiConfig.mockReturnValue({ token: "test" });
 });
 
 afterEach(() => {
@@ -26,6 +23,8 @@ afterEach(() => {
 });
 
 describe("MetaApi provider", () => {
+  const context = { metaApiAccountId: "provider-account-1" };
+
   it("maps broker candles with zero volume safely", async () => {
     const getHistoricalCandles = vi.fn().mockResolvedValue([
       {
@@ -52,8 +51,12 @@ describe("MetaApi provider", () => {
       getSymbol("EURUSD"),
       "1h",
       10,
+      context,
     );
     expect(candles[0]).toMatchObject({ close: 1.1, volume: 0 });
+    expect(mocks.getConnectedRpcConnection).toHaveBeenCalledWith(
+      context.metaApiAccountId,
+    );
     expect(mocks.releaseRpcConnection).toHaveBeenCalledWith(connection);
   });
 
@@ -69,7 +72,12 @@ describe("MetaApi provider", () => {
       connection: { getSymbolPrice: vi.fn() },
     });
     await expect(
-      metaApiProvider.fetchCandles(getSymbol("EURUSD"), "1h", 10),
+      metaApiProvider.fetchCandles(
+        getSymbol("EURUSD"),
+        "1h",
+        10,
+        context,
+      ),
     ).rejects.toMatchObject({ code: "NO_DATA" });
   });
 
@@ -85,7 +93,12 @@ describe("MetaApi provider", () => {
       connection: { getSymbolPrice: vi.fn() },
     });
     await expect(
-      metaApiProvider.fetchCandles(getSymbol("EURUSD"), "1h", 10),
+      metaApiProvider.fetchCandles(
+        getSymbol("EURUSD"),
+        "1h",
+        10,
+        context,
+      ),
     ).rejects.toMatchObject({ code: "RATE_LIMITED" });
     expect(getProviderBackoffMs("metaapi")).toBeGreaterThan(0);
   });
@@ -95,5 +108,12 @@ describe("MetaApi provider", () => {
     await expect(
       metaApiProvider.fetchTicker(getSymbol("EURUSD")),
     ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  });
+
+  it("requires a user-scoped provider account ID", async () => {
+    await expect(
+      metaApiProvider.fetchTicker(getSymbol("EURUSD")),
+    ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    expect(mocks.getConnectedRpcConnection).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
+import { AuthError } from "@/lib/auth/session";
 import { marketDataErrorResponse } from "@/lib/markets/errors";
 import { fetchMarketCandles, normalizeInterval } from "@/lib/markets/service";
+import { getSymbol } from "@/lib/markets/registry";
+import { getMetaApiMarketContext } from "@/lib/markets/user-account";
 
 const MAX_LIMIT = 1000;
 const ALLOWED_INTERVALS = new Set(["1m", "5m", "15m", "1h", "4h", "1d", "1w"]);
@@ -34,17 +37,31 @@ export async function GET(request: Request) {
 
   try {
     const interval = normalizeInterval(intervalParam);
+    const marketSymbol = getSymbol(symbol);
+    const context =
+      marketSymbol.provider === "metaapi"
+        ? await getMetaApiMarketContext()
+        : undefined;
     const candles = await fetchMarketCandles(
       symbol,
       interval,
       Math.min(limit, MAX_LIMIT),
+      context,
     );
     return NextResponse.json(candles, {
       headers: {
-        "Cache-Control": "public, s-maxage=15, stale-while-revalidate=30",
+        "Cache-Control": context
+          ? "private, no-store"
+          : "public, s-maxage=15, stale-while-revalidate=30",
       },
     });
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json(
+        { error: error.message, code: "AUTH_REQUIRED" },
+        { status: error.statusCode, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     const mapped = marketDataErrorResponse(error);
     return NextResponse.json(mapped.body, { status: mapped.status });
   }

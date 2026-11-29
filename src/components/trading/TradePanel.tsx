@@ -346,7 +346,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
       setSubmission({ kind: "broker-not-configured" });
       toast.error("Broker not configured", {
         description:
-          "MetaApi env vars are not set. Place a paper trade instead, or configure METAAPI_TOKEN + MT5_ACCOUNT_ID.",
+          "MetaApi broker execution is disabled. Place a paper trade instead.",
       });
       return;
     }
@@ -929,7 +929,7 @@ function SubmissionBanner({
       text = "text-yellow-400";
       title = "Broker not configured";
       body =
-        "MetaApi env vars (METAAPI_TOKEN + MT5_ACCOUNT_ID) are not set. You can still place a paper trade.";
+        "MetaApi broker execution is disabled. You can still place a paper trade.";
       action = (
         <button
           type="button"

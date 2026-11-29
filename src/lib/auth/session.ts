@@ -43,6 +43,7 @@ export interface SessionData {
   /** The active trading mode derived from provider + accountType. */
   tradingMode: TradingMode;
   loginid?: string;
+  brokerAccountId?: string;
   /** ISO timestamp when the session was created. */
   issuedAt: string;
 }
@@ -84,6 +85,8 @@ function decodeSession(raw: string): SessionData | null {
       typeof parsed?.provider !== "string" ||
       typeof parsed?.accountType !== "string" ||
       typeof parsed?.loginid !== "string"
+      || (parsed.brokerAccountId !== undefined &&
+        typeof parsed.brokerAccountId !== "string")
     ) {
       return null;
     }
@@ -159,6 +162,7 @@ export async function getSession(): Promise<SessionData | null> {
     accountType: broker?.accountType,
     tradingMode: broker?.tradingMode ?? "paper",
     loginid: broker?.loginid,
+    brokerAccountId: broker?.brokerAccountId,
     issuedAt: broker?.issuedAt ?? new Date().toISOString(),
   };
 }

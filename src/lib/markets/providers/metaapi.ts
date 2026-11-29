@@ -29,20 +29,26 @@ export const metaApiProvider: MarketProvider = {
     assetClass === "forex" ||
     assetClass === "index" ||
     assetClass === "commodity",
-  async fetchCandles(symbol, interval, limit) {
-    if (!readMetaApiConfig()) {
+  async fetchCandles(symbol, interval, limit, context) {
+    const config = readMetaApiConfig();
+    const accountId = context?.metaApiAccountId;
+    if (!config) {
       throw new MarketDataError(
         "PROVIDER_UNAVAILABLE",
-        "MetaApi market data is not configured",
+        "MetaApi is not configured. Set METAAPI_TOKEN on the server.",
       );
     }
-    const { api, connection } = await getConnectedRpcConnection().catch((error) => {
+    if (!accountId) {
+      throw new MarketDataError(
+        "PROVIDER_UNAVAILABLE",
+        "Connect a MetaApi MT5 demo account to access this market",
+      );
+    }
+    const { api, connection } = await getConnectedRpcConnection(accountId).catch((error) => {
       throw translateMetaApiError(error, symbol.id);
     });
     try {
-      const account = await api.metatraderAccountApi.getAccount(
-        readMetaApiConfig()?.accountId ?? "",
-      );
+      const account = await api.metatraderAccountApi.getAccount(accountId);
       const candles = await account.getHistoricalCandles(
         symbol.providerSymbol,
         interval.toLowerCase(),
@@ -78,14 +84,22 @@ export const metaApiProvider: MarketProvider = {
       await releaseRpcConnection(connection);
     }
   },
-  async fetchTicker(symbol) {
+  async fetchTicker(symbol, context) {
     if (!readMetaApiConfig()) {
       throw new MarketDataError(
         "PROVIDER_UNAVAILABLE",
-        "MetaApi market data is not configured",
+        "MetaApi is not configured. Set METAAPI_TOKEN on the server.",
       );
     }
-    const { connection } = await getConnectedRpcConnection().catch((error) => {
+    if (!context?.metaApiAccountId) {
+      throw new MarketDataError(
+        "PROVIDER_UNAVAILABLE",
+        "Connect a MetaApi MT5 demo account to access this market",
+      );
+    }
+    const { connection } = await getConnectedRpcConnection(
+      context.metaApiAccountId,
+    ).catch((error) => {
       throw translateMetaApiError(error, symbol.id);
     });
     try {

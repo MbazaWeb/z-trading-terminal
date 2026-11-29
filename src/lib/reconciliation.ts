@@ -26,6 +26,7 @@ export async function reconcilePositions(
     side: string;
     entryPrice: number;
   }>,
+  metaApiAccountId?: string,
 ): Promise<ReconciliationResult> {
   const result: ReconciliationResult = {
     matched: 0,
@@ -37,7 +38,7 @@ export async function reconcilePositions(
   };
 
   const config = readMetaApiConfig();
-  if (!config) {
+  if (!config || !metaApiAccountId) {
     // No broker to reconcile against — all positions are local
     result.localOnly = localPositions.length;
     return result;
@@ -45,7 +46,8 @@ export async function reconcilePositions(
 
   let brokerPositions: any[] = [];
   try {
-    const { connection } = await getConnectedRpcConnection();
+    const { connection } =
+      await getConnectedRpcConnection(metaApiAccountId);
     const positions = await connection.getPositions();
     brokerPositions = positions || [];
   } catch (err) {

@@ -9,8 +9,8 @@
 // the CommonJS bundle, which is the only one that works in Vercel's
 // serverless runtime.
 //
-// All four MT5 routes (`balance`, `positions`, `trade`, `connect`) share this
-// factory so we centralize the token check + instantiation in one place.
+// MetaApi market-data routes and the demo-account setup route share this
+// factory so token handling and SDK instantiation stay server-side.
 
 import MetaApi from "metaapi.cloud-sdk/node";
 
@@ -137,26 +137,15 @@ export interface MetaApiSymbolPrice {
 
 export interface MetaApiConfig {
   token: string;
-  accountId: string;
-  server?: string;
-  login?: string;
 }
 
 /**
- * Reads the MetaApi env vars and returns the config, or null if MetaApi is
- * not configured. Callers should respond with HTTP 503 when this returns
- * null so the client UI can fall back to the locally cached balance.
+ * The MetaApi token is application-wide. The user's MetaApi account ID is
+ * resolved from their authenticated broker-account record per request.
  */
 export function readMetaApiConfig(): MetaApiConfig | null {
   const token = process.env.METAAPI_TOKEN?.trim();
-  const accountId = process.env.MT5_ACCOUNT_ID?.trim();
-  if (!token || !accountId) return null;
-  return {
-    token,
-    accountId,
-    server: process.env.MT5_SERVER?.trim() || undefined,
-    login: process.env.MT5_LOGIN?.trim() || undefined,
-  };
+  return token ? { token } : null;
 }
 
 // We keep the connection type loose (it's a MetaApi RPC connection instance)
@@ -187,32 +176,23 @@ export type RpcConnection = {
   close(): Promise<void>;
 };
 
-// ---- Connection caching (ZT-12) -------------------------------------------
-//
-// MetaApi's RPC connection wraps a websocket that is expensive to establish
-// (deploy + waitConnected + connect can take several seconds). When a cron
-// cycle fires or a series of UI polls hit /api/mt5/positions every few
-// seconds, re-establishing the connection each call adds visible latency and
-// can hit MetaApi's connection-rate limit.
-//
-// We cache the most recently established connection for up to
-// `CONNECTION_TTL_MS` (5 minutes). On cache hit we verify the connection is
-// still alive by calling `getAccountInformation()` — if that throws we drop
-// the cached entry and open a fresh one. The cache is per-process
-// (serverless functions are stateless across invocations, but within a
-// warm Lambda/Vercel function reuse the cache survives).
+// ---- Per-account connection caching ---------------------------------------
 
-let cachedConnection: RpcConnection | null = null;
-let cachedConnectionApi: MetaApiInstance | null = null;
-let connectionExpiry = 0;
-const CONNECTION_TTL_MS = 5 * 60 * 1000;
-let connectionInFlight: Promise<{
+interface CachedMetaApiConnection {
   api: MetaApiInstance;
   connection: RpcConnection;
-}> | null = null;
+  expiresAt: number;
+}
+
+const cachedConnections = new Map<string, CachedMetaApiConnection>();
+const CONNECTION_TTL_MS = 5 * 60 * 1000;
+const connectionInFlight = new Map<
+  string,
+  Promise<{ api: MetaApiInstance; connection: RpcConnection }>
+>();
 
 /**
- * Returns a connected RPC connection to the configured MetaApi account.
+ * Returns a connected RPC connection to one user's MetaApi account.
  *
  * The returned connection may be a cached instance — callers that need to
  * dispose of resources after use should call `releaseRpcConnection()` (which
@@ -223,72 +203,93 @@ let connectionInFlight: Promise<{
  * practically, letting the serverless function terminate — MetaApi's
  * websocket is closed automatically when the process exits).
  */
-export async function getConnectedRpcConnection(): Promise<{
+export async function getConnectedRpcConnection(accountId: string): Promise<{
   api: MetaApiInstance;
   connection: RpcConnection;
 }> {
-  // Reuse a healthy cached connection when one is available.
-  if (cachedConnection && Date.now() < connectionExpiry) {
+  if (!accountId?.trim()) {
+    throw new Error("MetaApi account ID is required.");
+  }
+  const normalizedAccountId = accountId.trim();
+  const cached = cachedConnections.get(normalizedAccountId);
+  if (cached && Date.now() < cached.expiresAt) {
     try {
-      await cachedConnection.getAccountInformation();
-      return {
-        api: cachedConnectionApi as MetaApiInstance,
-        connection: cachedConnection,
-      };
+      await cached.connection.getAccountInformation();
+      return { api: cached.api, connection: cached.connection };
     } catch {
-      // Stale connection — drop and rebuild below.
+      cachedConnections.delete(normalizedAccountId);
       try {
-        await cachedConnection.close();
+        await cached.connection.close();
       } catch {
         /* ignore */
       }
-      cachedConnection = null;
-      cachedConnectionApi = null;
-      connectionExpiry = 0;
+      try {
+        cached.api.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  } else if (cached) {
+    cachedConnections.delete(normalizedAccountId);
+    try {
+      await cached.connection.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      cached.api.close();
+    } catch {
+      /* ignore */
     }
   }
 
-  // Dedupe concurrent attempts so two simultaneous requests don't both
-  // spin up a fresh MetaApi account + websocket.
-  if (connectionInFlight) {
-    return connectionInFlight;
+  const existing = connectionInFlight.get(normalizedAccountId);
+  if (existing) {
+    return existing;
   }
 
-  connectionInFlight = (async () => {
+  const opening = (async () => {
     const config = readMetaApiConfig();
     if (!config) {
-      throw new Error("MetaApi not configured. Set METAAPI_TOKEN and MT5_ACCOUNT_ID.");
+      throw new Error("MetaApi not configured. Set METAAPI_TOKEN.");
     }
     const api = new MetaApiCtor(config.token);
-    const account = await api.metatraderAccountApi.getAccount(config.accountId);
-    // Best-effort: ensure the account is deployed before connecting. If the
-    // account is already DEPLOYED this is a no-op.
     try {
-      await account.deploy();
-    } catch {
-      /* ignore — already deployed or deploying */
+      const account =
+        await api.metatraderAccountApi.getAccount(normalizedAccountId);
+      try {
+        await account.deploy();
+      } catch {
+        // MetaApi rejects deploy for accounts already deployed or deploying.
+      }
+      try {
+        await account.waitConnected(30);
+      } catch {
+        // connection.connect() below remains the authoritative readiness check.
+      }
+      const connection = account.getRPCConnection();
+      await connection.connect();
+      const result = { api, connection };
+      cachedConnections.set(normalizedAccountId, {
+        ...result,
+        expiresAt: Date.now() + CONNECTION_TTL_MS,
+      });
+      return result;
+    } catch (error) {
+      try {
+        api.close();
+      } catch {
+        /* ignore */
+      }
+      throw error;
     }
-    // Wait for the broker connection to be ready (max ~30s). If this fails we
-    // surface the error so the route handler can return 500 to the client.
-    try {
-      await account.waitConnected(30);
-    } catch {
-      /* ignore — connect() below will surface any real errors */
-    }
-    const connection = account.getRPCConnection();
-    await connection.connect();
-
-    cachedConnection = connection;
-    cachedConnectionApi = api;
-    connectionExpiry = Date.now() + CONNECTION_TTL_MS;
-    return { api, connection };
   })();
 
+  connectionInFlight.set(normalizedAccountId, opening);
   try {
-    const result = await connectionInFlight;
-    return result;
+    return await opening;
   } finally {
-    connectionInFlight = null;
+    connectionInFlight.delete(normalizedAccountId);
   }
 }
 
@@ -302,7 +303,9 @@ export async function getConnectedRpcConnection(): Promise<{
  * finally blocks in route handlers honest.
  */
 export async function releaseRpcConnection(conn: RpcConnection): Promise<void> {
-  if (conn === cachedConnection) return;
+  if ([...cachedConnections.values()].some((entry) => entry.connection === conn)) {
+    return;
+  }
   try {
     await conn.close();
   } catch {
@@ -314,35 +317,29 @@ export async function releaseRpcConnection(conn: RpcConnection): Promise<void> {
  * Force-close the cached connection (e.g. on a fatal broker error). The
  * next call to getConnectedRpcConnection will rebuild it.
  */
-export async function invalidateRpcConnection(): Promise<void> {
-  const conn = cachedConnection;
-  const api = cachedConnectionApi;
-  cachedConnection = null;
-  cachedConnectionApi = null;
-  connectionExpiry = 0;
-  if (conn) {
-    try {
-      await conn.close();
-    } catch {
-      /* ignore */
-    }
+export async function invalidateRpcConnection(accountId: string): Promise<void> {
+  const cached = cachedConnections.get(accountId);
+  if (!cached) return;
+  cachedConnections.delete(accountId);
+  try {
+    await cached.connection.close();
+  } catch {
+    /* ignore */
   }
-  if (api) {
-    try {
-      api.close();
-    } catch {
-      /* ignore */
-    }
+  try {
+    cached.api.close();
+  } catch {
+    /* ignore */
   }
 }
 
 /**
- * Provisions a new MetaApi account tied to the user's MT5 login/password/
- * server. Returns the MetaApi account id which the caller should persist
- * (we recommend setting it as the `MT5_ACCOUNT_ID` env var on Vercel).
+ * Provisions a demo MetaApi account tied to the user's MT5 login/password/
+ * server. The caller must persist the returned ID on that user's
+ * broker-account row.
  *
- * This is a one-time setup step — once provisioned, the same account id
- * works for all subsequent /api/mt5/balance, /positions, /trade calls.
+ * The MT5 password is sent to MetaApi and is never persisted by this app.
+ * The provider account is used only for read-only market data.
  */
 export async function provisionMetaApiAccount(input: {
   login: string;

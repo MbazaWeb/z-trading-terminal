@@ -20,9 +20,10 @@ A professional Bloomberg/Binance-style market trading terminal built with Next.j
 Market data is provided through server-side adapters. `/api/markets/candles`,
 `/api/markets/ticker`, and `/api/markets/symbols` expose normalized data;
 provider identifiers and credentials are not included in the symbols response.
-The market-data routes require no login as requested, so restrict deployment
-access to your private/internal audience unless each provider license permits
-public display.
+Crypto and licensed Twelve Data feeds are public routes. MetaApi candles and
+tickers require an authenticated user with a connected, selected MT5 demo
+account; the provider account ID is resolved from that user's broker-account
+row. Restrict public display to deployments and provider licenses that allow it.
 
 | Asset class | Provider | Status / coverage |
 | --- | --- | --- |
@@ -47,11 +48,13 @@ states when another provider does not supply those feeds.
   Binance applies request-weight/IP rate limits; responses are cached and
   provider requests are concurrency-limited. See the [Spot API rate-limit
   documentation](https://developers.binance.com/en/docs/products/spot/rest-api#limits).
-- **MetaApi:** data-only calls use the configured MT5 account's historical
-  candles and current symbol price. Availability and symbol names depend on
-  that account and its subscription; no MetaApi order method is used by these
-  adapters. MetaApi plan limits are account-specific and are not represented as
-  a universal free quota here. See the [historical candle API
+- **MetaApi:** each signed-in user links their own demo MT5 account. The
+  application stores the returned MetaApi account ID on that user's
+  `broker_accounts` row; only the platform API token is global and server-side.
+  The broker password is sent to MetaApi for provisioning and is not stored by
+  this application. Market data uses historical candles and current symbol
+  prices only; no MetaApi order method is used. Symbol availability and
+  subscription limits depend on each user's account. See the [historical candle API
   docs](https://metaapi.cloud/docs/client/restApi/api/retrieveMarketData/readHistoricalCandles/).
 - **Twelve Data:** the Basic plan lists 8 API credits/minute and 800/day, but
   its current pricing page describes Basic as internal *non-display* usage.
@@ -191,7 +194,8 @@ See `.env.example` for the full list. Key variables:
 - `BOT_DEFAULT_SYMBOL` / `BOT_DEFAULT_MAX_POSITION_SIZE` / `BOT_DEFAULT_MAX_DAILY_LOSS` — defaults for new users (no `bot_config` row yet).
 - `ZT_OWNER_USER_ID` — Restricts `/api/mt5/connect` to the owner.
 - `DERIV_CLIENT_ID` / `DERIV_REDIRECT_URI` — Deriv OAuth app config.
-- `METAAPI_TOKEN` / `MT5_ACCOUNT_ID` — MetaApi.cloud credentials.
+- `METAAPI_TOKEN` — server-only MetaApi platform token. Per-user MetaApi account
+  IDs are recorded in the authenticated user's broker-account row.
 - `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` — Supabase config.
 
 ## Deriv OAuth Configuration
