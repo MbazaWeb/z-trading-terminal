@@ -219,9 +219,12 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
       `/api/mt5/prepare?${new URLSearchParams({ symbol: brokerSymbol, side })}`,
       { cache: "no-store", signal: controller.signal },
     )
-      .then((response) => {
-        if (!response.ok) return response.json().then((d: NativeSetupResponse) => ({error:d.error ?? d.reason ?? `Broker preparation unavailable (${response.status})`}));
-        return response.json() as Promise<NativeSetupResponse>;
+      .then(async (response): Promise<NativeSetupResponse> => {
+        const data = await response.json() as NativeSetupResponse;
+        if (!response.ok) {
+          return { error: data.error ?? data.reason ?? `Broker preparation unavailable (${response.status})` };
+        }
+        return data;
       })
       .then((data) => {
         if (!controller.signal.aborted) {
