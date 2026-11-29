@@ -27,7 +27,7 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo",
+  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string},
   chart?: {interval:string;limit:number}
@@ -65,12 +65,12 @@ export async function bridgeRequest<T>(
       throw new Error("Invalid recovery request");
     target.searchParams.set("requestId", symbol);
   }
-  const protectedRoute = path === "/submit-demo" || path === "/reconcile-demo";
+  const protectedRoute = path === "/submit-demo" || path === "/reconcile-demo" || path === "/reconcile-position-mutations";
   const executionKey = protectedRoute ? process.env.MT5_EXECUTION_KEY?.trim() : undefined;
   if (protectedRoute && (!executionKey || executionKey.length < 32 || executionKey === key))
     throw new Error("Independent execution credential required");
   const response = await fetch(target, {
-    method: (path === "/order-check" || path === "/submit-demo" || path === "/authorization/warmup" || path === "/reconcile-demo") ? "POST" : "GET",
+    method: (path === "/order-check" || path === "/submit-demo" || path === "/authorization/warmup" || path === "/reconcile-demo" || path === "/reconcile-position-mutations") ? "POST" : "GET",
     body: (path === "/order-check" || path === "/submit-demo") ? JSON.stringify(order) : undefined,
     headers: {
       "X-Bridge-Key": key,
@@ -80,7 +80,7 @@ export async function bridgeRequest<T>(
     },
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout((path === "/authorization/warmup" || path === "/reconcile-demo") ? 40000 : 10000)
+    signal: AbortSignal.timeout((path === "/authorization/warmup" || path === "/reconcile-demo" || path === "/reconcile-position-mutations") ? 40000 : 10000)
   });
 
   if (!response.ok) {
@@ -233,4 +233,10 @@ export async function getBridgeCandles(symbol:string,interval:string,limit:numbe
  const result=z.object({symbol:z.literal(symbol),interval:z.literal(interval),login:z.literal(account.login),server:z.literal(account.server),executable:z.literal(false),candles:z.array(z.object({time:z.number().int().positive(),open:p,high:p,low:p,close:p,volume:z.number().finite().nonnegative()})).min(1).max(limit)}).parse(await bridgeRequest<unknown>("/candles",symbol,undefined,{interval,limit}));
  if(result.candles.some((c,i)=>c.time>Date.now()||c.low>Math.min(c.open,c.close)||c.high<Math.max(c.open,c.close)||(i>0&&c.time<=result.candles[i-1].time)))throw new Error("Invalid chart history");
  return result.candles;
+}
+
+export async function reconcilePositionMutations(){
+ const {z}=await import("zod");
+ await getBridgeAccount();
+ return z.object({results:z.array(z.object({id:z.string().uuid(),positionTicket:z.string().regex(/^[0-9]+$/),status:z.enum(["confirmed","unresolved"])})).max(100)}).parse(await bridgeRequest<unknown>("/reconcile-position-mutations"));
 }
