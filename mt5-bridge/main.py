@@ -997,7 +997,8 @@ def exit_settlement(authorizationId: UUID):
         row=confirmed_exit(os.getenv("MT5_REQUEST_LEDGER_PATH",""),str(account.login),account.server,authorizationId)
         if row is None:
             return {"status":"unresolved","authorizationId":str(authorizationId)}
-        deals=mt5.history_deals_get(ticket=int(row["dealId"]))
+        history=mt5.history_deals_get(position=int(row["identifier"]))
+        deals=None if history is None else [d for d in history if str(d.ticket)==row["dealId"]]
         positions=mt5.positions_get()
         if deals is None or len(deals)!=1 or positions is None or any(str(p.identifier)==row["identifier"] for p in positions):
             return {"status":"unresolved","authorizationId":str(authorizationId)}
