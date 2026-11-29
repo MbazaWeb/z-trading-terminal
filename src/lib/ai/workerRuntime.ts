@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations } from "@/lib/mt5BridgeServer";
+import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor } from "@/lib/mt5BridgeServer";
 import { publishAdvisorTelemetry } from "./advisorTelemetry";
 import { runWorkerService } from "./workerService";
 
@@ -42,6 +42,17 @@ export async function startWorker(signal: AbortSignal) {
           console.log(JSON.stringify({event:"position-recovery",confirmed:recovery.results.length-unresolved,unresolved}));
           if(unresolved) throw new Error("Unresolved position mutations; new worker orders paused");
         }
+        const portfolio=await getPortfolioMonitor();
+        const unsafe=portfolio.positions.filter(p=>!p.protected||!p.quoteFresh);
+        const daily=Number(process.env.AI_DAILY_LOSS_LIMIT_ACCOUNT_CURRENCY);
+        const remaining=portfolio.risk&&Number.isFinite(daily)&&daily>0
+          ? Math.min(portfolio.equity*0.02,daily+Math.min(0,portfolio.risk.dailyRealizedPnl))-portfolio.risk.openRisk : null;
+        console.log(JSON.stringify({event:"portfolio-monitor",positions:portfolio.positions.length,
+          floatingPnl:portfolio.positions.reduce((sum,p)=>sum+p.floatingPnl,0),
+          currency:portfolio.currency,remainingRiskBeforeCosts:remaining,
+          unsafePositions:unsafe.map(p=>({ticket:p.ticket,symbol:p.symbol,protected:p.protected,quoteFresh:p.quoteFresh}))}));
+        if(execution&&(!portfolio.risk||unsafe.length||remaining===null||remaining<=0))
+          throw new Error("Portfolio risk unavailable or exhausted; new orders paused");
         await warmBridgeAuthorization();
       },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
