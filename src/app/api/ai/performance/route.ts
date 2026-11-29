@@ -6,6 +6,8 @@ import {buildPerformanceFeedback} from "@/lib/agents/performanceFeedback";
 import {z} from "zod";
 import type {AgentOutcome} from "@/lib/agents/agentPerformance";
 import type {LossEvidence} from "@/lib/agents/lossAnalysis";
+import {reportSheets,xlsx,pdf} from "@/lib/reports/performanceReport";
+export const runtime="nodejs";
 export const dynamic="force-dynamic";
 export async function GET(request:Request){
  const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -43,6 +45,12 @@ export async function GET(request:Request){
  losses.push({positionKey:r.id,evidence:{confirmed:true,completePosition:true,netPnl:Number(r.net),grossProfit:amounts.profit,commission:amounts.commission,swap:amounts.swap,fee:amounts.fee,exitReason:e.data.brokerExitReason===4?"STOP_LOSS":e.data.brokerExitReason===5?"TAKE_PROFIT":"OTHER",...(risk!==null?{initialRisk:risk}:{}),...(votes.length&&unique?{consensus:votes.filter(v=>v.action===side).length/votes.length,opposingVotes:votes.filter(v=>v.action!=="HOLD"&&v.action!==side).length}:{})}});
  }
  const feedback=buildPerformanceFeedback({trades,agentOutcomes,losses});
+ const format=new URL(request.url).searchParams.get("format");
+ if(format==="xlsx"||format==="pdf"){
+ const sheets=reportSheets(trades,feedback,rows.length>1000);
+ const bytes=format==="xlsx"?xlsx(sheets):pdf(sheets);
+ return new Response(new Uint8Array(bytes),{headers:{"Content-Type":format==="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/pdf","Content-Disposition":"attachment; filename=verified-performance."+format,"Cache-Control":"no-store"}});
+ }
  return reply({feedback,sampleSize:trades.length,truncated:rows.length>1000,agentEvidenceAvailable:agentOutcomes.length>0,lossEvidenceAvailable:losses.length>0});
  }catch{return reply({error:"Verified performance unavailable"},503);}
 }
