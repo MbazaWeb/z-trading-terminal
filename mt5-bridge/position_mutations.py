@@ -3,7 +3,7 @@ import sqlite3
 import json
 from pathlib import Path
 from contextlib import closing
-from uuid import uuid4
+from uuid import uuid4, UUID
 
 def reserve(path, account, server, identifier, ticket, kind, payload):
     path = Path(path)
@@ -20,7 +20,7 @@ def reserve(path, account, server, identifier, ticket, kind, payload):
           ON position_mutations(account,server,identifier) WHERE status='pending'""")
         db.commit()
         db.execute("BEGIN IMMEDIATE")
-        request_id = str(uuid4())
+        request_id = str(UUID(payload['exitAuthorizationId'])) if payload.get('exitAuthorizationId') else str(uuid4())
         db.execute("""INSERT INTO position_mutations
           (id,account,server,identifier,ticket,kind,payload,status)
           VALUES (?,?,?,?,?,?,?,'pending')""",
