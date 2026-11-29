@@ -33,6 +33,10 @@ export default function Page() {
   const accountType = useAuthStore((s) => s.accountType);
   const provider = useAuthStore((s) => s.provider);
   const tradingMode = useAuthStore((s) => s.tradingMode);
+  const selectMarket = market.selectSymbol;
+  useEffect(() => {
+    if (hasHydrated && isAuthenticated && provider === "metatrader" && accountType === "demo") selectMarket("XAUUSD");
+  }, [hasHydrated,isAuthenticated,provider,accountType,selectMarket]);
   const refreshBalance = useAuthStore((s) => s.refreshBalance);
 
   useEffect(() => {
