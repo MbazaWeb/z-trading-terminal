@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -22,7 +23,10 @@ import type {
   Timeframe,
 } from "./types";
 
+type Analysis = {symbol:string;side:string;inputLastTimestamp:number;quote:{observedAt:number};consensus:{action:string};advisors:{dayTrader:{action:string;metrics:{support:number;resistance:number}};kronos:{action:string;status:string;forecast?:{time:number;close:number}[]}};plan?:{allowed:boolean;entry:number;stopLoss:number;takeProfit:number}};
+
 interface CandlestickChartProps {
+  analyzerEnabled?:boolean;
   candles: Candle[];
   symbol: SymbolInfo;
   timeframe: Timeframe;
@@ -80,6 +84,7 @@ function formatAxisTime(time: number, tf: Timeframe): string {
 }
 
 export function CandlestickChart({
+  analyzerEnabled,
   candles,
   symbol,
   timeframe,
@@ -89,6 +94,29 @@ export function CandlestickChart({
   onChartTypeChange,
   onToggleIndicator,
 }: CandlestickChartProps) {
+  const [analysis,setAnalysis]=useState<Analysis|null>(null);
+  const [enabled,setEnabled]=useState(false);
+  const [direction,setDirection]=useState<"buy"|"sell">("buy");
+  const [message,setMessage]=useState("");
+  const lastTime=candles.at(-1)?.time;
+  useEffect(()=>{
+    if(!enabled||!analyzerEnabled||timeframe!=="1m"||!lastTime)return;
+    const controller=new AbortController();let timer:ReturnType<typeof setTimeout>;
+    async function run(){
+      try{
+        const r=await fetch("/api/mt5/prepare?"+new URLSearchParams({symbol:symbol.id,side:direction}),{signal:controller.signal,cache:"no-store"});
+        const d=await r.json();
+        if(controller.signal.aborted)return;
+        if(!r.ok||d.symbol!==symbol.id||d.inputLastTimestamp!==lastTime||!d.advisors||!d.consensus){setAnalysis(null);setMessage(d.error??"Waiting for matching broker candle");}
+        else{setAnalysis(d);setMessage("Advisory only");}
+      }catch{if(!controller.signal.aborted){setAnalysis(null);setMessage("Analysis unavailable");}}
+      finally{if(!controller.signal.aborted)timer=setTimeout(run,45000);}
+    }
+    void run();return()=>{controller.abort();clearTimeout(timer);};
+  },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime]);
+  const active=enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
+  const forecast=useMemo(()=>active?.advisors.kronos.status==="ready"?active.advisors.kronos.forecast??[]:[],[active]);
+  const levels=useMemo(()=>active?[{label:"Support",price:active.advisors.dayTrader.metrics.support,color:"#9ca3af"},{label:"Resistance",price:active.advisors.dayTrader.metrics.resistance,color:"#f0b90b"},...(active.plan?.allowed?[{label:"Entry",price:active.plan.entry,color:"#60a5fa"},{label:"SL",price:active.plan.stopLoss,color:"#ea3943"},{label:"TP",price:active.plan.takeProfit,color:"#16c784"}]:[])].filter(l=>Number.isFinite(l.price)&&l.price>0):[],[active]);
   const { ref, width, height } = useElementSize<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hover, setHover] = useState<{
@@ -130,9 +158,11 @@ export function CandlestickChart({
       if (c.high > hi) hi = c.high;
       if (c.volume > mv) mv = c.volume;
     }
+    for(const p of forecast){lo=Math.min(lo,p.close);hi=Math.max(hi,p.close);}
+    for(const l of levels){lo=Math.min(lo,l.price);hi=Math.max(hi,l.price);}
     const pad = (hi - lo) * 0.08 || hi * 0.02;
     return { minLow: lo - pad, maxHigh: hi + pad, maxVol: mv };
-  }, [candles]);
+  }, [candles,forecast,levels]);
 
   const priceToY = useCallback(
     (p: number) => {
@@ -151,7 +181,7 @@ export function CandlestickChart({
   );
 
   const count = candles.length;
-  const slot = count > 0 ? plotW / count : 0;
+  const slot = count > 0 ? plotW / (count+forecast.length) : 0;
   const candleW = Math.max(Math.min(slot * 0.66, 14), 1.5);
 
   const candleX = useCallback(
@@ -350,6 +380,10 @@ export function CandlestickChart({
         </div>
       </div>
 
+      {analyzerEnabled&&<div className="flex flex-wrap items-center gap-3 border-b border-[var(--panel-border)] p-2 text-xs">
+        <button type="button" className="rounded border px-3 py-1" onClick={()=>{setEnabled(v=>!v);setAnalysis(null);setMessage("Waiting for analysis");}}>{enabled?"Hide AI Analyzer":"AI Chart Analyzer"}</button>
+        {enabled&&<><select value={direction} onChange={e=>setDirection(e.target.value==="sell"?"sell":"buy")} className="bg-[#11161f]"><option value="buy">BUY setup</option><option value="sell">SELL setup</option></select><span>{timeframe!=="1m"?"Select M1 for analysis":active?"Advisory only":message}</span>{active&&<><span>Kronos: {active.advisors.kronos.action}</span><span>Day Trader: {active.advisors.dayTrader.action}</span><strong>Consensus: {active.consensus.action}</strong></>}</>}
+      </div>}
       {/* Chart canvas - flexes to fill available height */}
       <div
         ref={ref}
@@ -587,6 +621,11 @@ export function CandlestickChart({
               />
             )}
 
+            {active&&<g pointerEvents="none">
+              {forecast.length>0&&<><rect x={leftPad+slot*count} y={priceTop} width={slot*forecast.length} height={priceH} fill="#a78bfa" opacity=".08"/><polyline points={[...candles.slice(-1).map(c=>[candleX(count-1),priceToY(c.close)]),...forecast.map((c,i)=>[candleX(count+i),priceToY(c.close)])].map(p=>p.join(",")).join(" ")} fill="none" stroke="#b49af9" strokeWidth="2" strokeDasharray="5 4"/><text x={leftPad+slot*count+4} y={priceTop+12} fill="#b49af9" fontSize="10">Forecast</text></>}
+              {levels.map(l=><g key={l.label}><line x1={leftPad} x2={leftPad+plotW} y1={priceToY(l.price)} y2={priceToY(l.price)} stroke={l.color} strokeDasharray="5 3"/><text x={leftPad+4} y={priceToY(l.price)-3} fill={l.color} fontSize="10">{l.label}</text></g>)}
+              {active.consensus.action!=="HOLD"&&count>0&&<text x={candleX(count-1)} y={priceToY(candles[count-1].close)-12} fill={active.consensus.action==="BUY"?"#16c784":"#ea3943"} fontSize="11" textAnchor="end">{active.consensus.action} signal</text>}
+            </g>}
             {/* Last price line + label */}
             {candles.length > 0 && (
               <>
