@@ -27,9 +27,10 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo",
+  path: "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo",
   symbol?: string,
-  order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string}
+  order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string},
+  chart?: {interval:string;limit:number}
 ): Promise<T> {
   const base = process.env.MT5_BRIDGE_URL?.trim();
   const key = process.env.MT5_BRIDGE_KEY?.trim();
@@ -52,6 +53,12 @@ export async function bridgeRequest<T>(
   if (path === "/market" || path === "/risk-specs") {
     if (!symbol || !/^[A-Za-z0-9._-]{1,32}$/.test(symbol)) throw new Error("Invalid symbol");
     target.searchParams.set("symbol", symbol);
+  }
+  if(path==="/candles"){
+    if(!symbol || !/^[A-Za-z0-9._-]{1,32}$/.test(symbol) || !chart || !["1m","5m","15m","30m","1h","4h","1d","1w"].includes(chart.interval) || !Number.isInteger(chart.limit) || chart.limit<1 || chart.limit>1000) throw new Error("Invalid chart request");
+    target.searchParams.set("symbol",symbol);
+    target.searchParams.set("interval",chart.interval);
+    target.searchParams.set("limit",String(chart.limit));
   }
   if (path === "/reconcile-demo") {
     if (!symbol || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(symbol))
@@ -217,4 +224,13 @@ export async function reconcileBridgeDemoOrder(requestId: string) {
       login:z.literal(account.login),server:z.literal(account.server),
       accountType:z.literal("demo")})
   ]).parse(await bridgeRequest<unknown>("/reconcile-demo",id));
+}
+
+export async function getBridgeCandles(symbol:string,interval:string,limit:number){
+ const {z}=await import("zod");
+ const p=z.number().finite().positive();
+ const account=await getBridgeAccount();
+ const result=z.object({symbol:z.literal(symbol),interval:z.literal(interval),login:z.literal(account.login),server:z.literal(account.server),executable:z.literal(false),candles:z.array(z.object({time:z.number().int().positive(),open:p,high:p,low:p,close:p,volume:z.number().finite().nonnegative()})).min(1).max(limit)}).parse(await bridgeRequest<unknown>("/candles",symbol,undefined,{interval,limit}));
+ if(result.candles.some((c,i)=>c.time>Date.now()||c.low>Math.min(c.open,c.close)||c.high<Math.max(c.open,c.close)||(i>0&&c.time<=result.candles[i-1].time)))throw new Error("Invalid chart history");
+ return result.candles;
 }
