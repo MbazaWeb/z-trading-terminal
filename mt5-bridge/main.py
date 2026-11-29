@@ -1038,7 +1038,7 @@ def position_settlement(positionId: str):
             raise HTTPException(503,"Invalid settlement amounts")
         return {"status":"confirmed","completePosition":True,"account":str(account.login),"server":account.server,
                 "positionId":positionId,"symbol":entry.symbol,"currency":account.currency,
-                "entryDealId":str(entry.ticket),"dealId":str(exits[-1].ticket),
+                "entryDealId":str(entry.ticket),"entryOrderId":str(entry.order),"entrySide":"buy" if entry.type==mt5.DEAL_TYPE_BUY else "sell","entryVolume":float(entry.volume),"dealId":str(exits[-1].ticket),
                 "exitDealIds":[str(d.ticket) for d in exits],"netPnl":math.fsum(amounts.values()),
                 "amounts":amounts,"openedAt":int(entry.time_msc),"settledAt":int(exits[-1].time_msc),
                 "durationMs":int(exits[-1].time_msc-entry.time_msc),"brokerExitReason":int(exits[-1].reason)}
