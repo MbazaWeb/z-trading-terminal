@@ -886,7 +886,7 @@ def portfolio_monitor():
             protected=bool(price and math.isfinite(p.sl) and p.sl>0 and
                            (p.sl<price if buy else p.sl>price))
             rows.append({"identifier":str(p.identifier),"ticket":str(p.ticket),
-                         "symbol":p.symbol,"volume":p.volume,"floatingPnl":p.profit+p.swap,
+                         "symbol":p.symbol,"side":"buy" if buy else "sell","volume":p.volume,"floatingPnl":p.profit+p.swap,
                          "stopLoss":p.sl,"takeProfit":p.tp,"quoteFresh":fresh,"protected":protected})
         risk=None
         try:
