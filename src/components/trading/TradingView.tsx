@@ -57,7 +57,7 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
         <div className="mt-2 grid items-start grid-cols-1 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
             <CandlestickChart
-              analyzerEnabled={!viewOnly && ["forex","commodity","index"].includes(market.activeSymbol.assetClass)}
+              analyzerEnabled={!viewOnly && ["XAUUSD","EURUSD","GBPUSD","USDJPY","US500"].includes(market.activeSymbol.id)}
               candles={market.candles}
               symbol={market.activeSymbol}
               timeframe={market.timeframe}
