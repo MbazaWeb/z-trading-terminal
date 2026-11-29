@@ -5,7 +5,7 @@ import { reserveWorkerOrder, transitionOrder } from "./orderReservation";
 
 type Scope = { userId: string; provider: "metatrader"; accountId: string };
 type OrderPayload = {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number};
-type WorkerFence = {instanceId:string;generation:string;controlsRevision:string;order:OrderPayload};
+type WorkerFence = {decisionEvidence?:unknown;instanceId:string;generation:string;controlsRevision:string;order:OrderPayload};
 type BrokerOutcome = { status: "confirmed"; brokerOrderId: string } | { status: "unknown" };
 // Transport must independently enforce demo account binding, protective orders,
 // fresh broker preflight, durable request identity and aggregate risk checks.
