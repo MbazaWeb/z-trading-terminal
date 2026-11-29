@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor, autoProtectPosition } from "@/lib/mt5BridgeServer";
 import { publishAdvisorTelemetry } from "./advisorTelemetry";
+import { collectExitSignals } from "./exitSignalWorker";
 import { runWorkerService } from "./workerService";
 
 export async function startWorker(signal: AbortSignal) {
@@ -63,6 +64,7 @@ export async function startWorker(signal: AbortSignal) {
           unsafePositions:unsafe.map(p=>({ticket:p.ticket,symbol:p.symbol,protected:p.protected,quoteFresh:p.quoteFresh}))}));
         if(execution&&(!portfolio.risk||unsafe.length||remaining===null||remaining<=0))
           throw new Error("Portfolio risk unavailable or exhausted; new orders paused");
+        if(process.env.ZT_EXIT_ADVISORY_ENABLED==="true")await collectExitSignals(db,userId,loginid,signal);
         await warmBridgeAuthorization();
       },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
