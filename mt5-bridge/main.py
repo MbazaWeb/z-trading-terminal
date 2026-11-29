@@ -675,3 +675,57 @@ def reconcile_demo(requestId: UUID):
             raise HTTPException(403, "Recovery reservation denied") from None
         except Exception:
             raise HTTPException(503, "Recovery evidence unavailable") from None
+
+
+@app.post("/close-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
+def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: str):
+    import math
+    import time
+    if os.getenv("MT5_MANUAL_CLOSE_ENABLED") != "true":
+        raise HTTPException(403, "Manual closing disabled")
+    if not positionTicket.isascii() or not positionTicket.isdecimal() or not expectedIdentifier.isascii() or not expectedIdentifier.isdecimal() or not math.isfinite(expectedVolume) or expectedVolume <= 0:
+        raise HTTPException(400, "Invalid position confirmation")
+    with broker() as account:
+        if not account.trade_allowed or not account.trade_expert:
+            raise HTTPException(403, "Broker trading unavailable")
+        rows = mt5.positions_get(ticket=int(positionTicket))
+        if rows is None:
+            raise HTTPException(503, "Position lookup unavailable")
+        if len(rows) != 1:
+            raise HTTPException(409, "Position no longer available")
+        p = rows[0]
+        if str(p.identifier) != expectedIdentifier or abs(p.volume-expectedVolume)>1e-9:
+            raise HTTPException(409, "Position changed; refresh confirmation")
+        if p.type not in (mt5.POSITION_TYPE_BUY, mt5.POSITION_TYPE_SELL):
+            raise HTTPException(409, "Unsupported position type")
+        spec = mt5.symbol_info(p.symbol)
+        tick = mt5.symbol_info_tick(p.symbol)
+        if spec is None or tick is None or not (spec.filling_mode & 1) or not 0 <= time.time()-tick.time <= 5:
+            raise HTTPException(409, "Fresh FOK closing quote unavailable")
+        sell = p.type == mt5.POSITION_TYPE_BUY
+        price = tick.bid if sell else tick.ask
+        if not math.isfinite(price) or price <= 0:
+            raise HTTPException(409, "Invalid closing quote")
+        request = {"action":mt5.TRADE_ACTION_DEAL,"position":p.ticket,"symbol":p.symbol,
+                   "volume":p.volume,"type":mt5.ORDER_TYPE_SELL if sell else mt5.ORDER_TYPE_BUY,
+                   "price":price,"deviation":10,"type_filling":mt5.ORDER_FILLING_FOK}
+        check = mt5.order_check(request)
+        if check is None or check.retcode != 0:
+            raise HTTPException(409, "Broker close preflight rejected")
+        latest = mt5.positions_get(ticket=p.ticket)
+        if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
+            raise HTTPException(409, "Position or quote changed")
+        try:
+            result = mt5.order_send(request)
+            if result is None or result.retcode != mt5.TRADE_RETCODE_DONE or not result.deal:
+                return {"status":"unknown","positionTicket":positionTicket}
+            deals = mt5.history_deals_get(ticket=result.deal)
+            remaining = mt5.positions_get(ticket=p.ticket)
+            if deals is None or len(deals)!=1 or remaining is None or len(remaining)!=0:
+                return {"status":"unknown","positionTicket":positionTicket}
+            d=deals[0]
+            if d.position_id!=p.identifier or d.entry!=mt5.DEAL_ENTRY_OUT or d.symbol!=p.symbol or abs(d.volume-p.volume)>1e-9 or d.type!=(mt5.DEAL_TYPE_SELL if sell else mt5.DEAL_TYPE_BUY):
+                return {"status":"unknown","positionTicket":positionTicket}
+            return {"status":"confirmed","positionTicket":positionTicket,"dealId":str(d.ticket)}
+        except Exception:
+            return {"status":"unknown","positionTicket":positionTicket}
