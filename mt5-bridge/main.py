@@ -988,3 +988,26 @@ def verify_auto_exit(authorization_id, account, position):
 def auto_close_demo(authorizationId: UUID, positionTicket: str, expectedVolume: float, expectedIdentifier: str):
     with LOCK:
         return close_position(positionTicket,expectedVolume,expectedIdentifier,automatic=True,authorization_id=authorizationId)
+
+
+@app.get("/exit-settlement", dependencies=[Depends(authenticate),Depends(authenticate_recovery)])
+def exit_settlement(authorizationId: UUID):
+    from position_mutations import confirmed_exit
+    with broker() as account:
+        row=confirmed_exit(os.getenv("MT5_REQUEST_LEDGER_PATH",""),str(account.login),account.server,authorizationId)
+        if row is None:
+            return {"status":"unresolved","authorizationId":str(authorizationId)}
+        deals=mt5.history_deals_get(ticket=int(row["dealId"]))
+        positions=mt5.positions_get()
+        if deals is None or len(deals)!=1 or positions is None or any(str(p.identifier)==row["identifier"] for p in positions):
+            return {"status":"unresolved","authorizationId":str(authorizationId)}
+        d=deals[0]
+        p=row["payload"]
+        if str(d.ticket)!=row["dealId"] or str(d.position_id)!=row["identifier"] or d.entry!=mt5.DEAL_ENTRY_OUT or d.symbol!=p["symbol"] or d.type!=p["type"] or abs(d.volume-p["volume"])>1e-9 or d.comment!=p.get("comment"):
+            return {"status":"unresolved","authorizationId":str(authorizationId)}
+        net=sum(float(getattr(d,k)) for k in ("profit","commission","swap","fee"))
+        if not math.isfinite(net):
+            raise HTTPException(503,"Settlement amount unavailable")
+        return {"status":"confirmed","authorizationId":str(authorizationId),"login":str(account.login),"server":account.server,
+                "positionId":row["identifier"],"positionTicket":row["ticket"],"symbol":d.symbol,"volume":d.volume,
+                "dealId":str(d.ticket),"closingDealNet":net,"currency":account.currency,"settledAt":int(d.time_msc)}
