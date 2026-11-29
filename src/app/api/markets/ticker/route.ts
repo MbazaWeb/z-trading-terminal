@@ -4,7 +4,8 @@ import { isSymbolMarketOpen } from "@/lib/markets/hours";
 import { marketDataErrorResponse } from "@/lib/markets/errors";
 import { fetchMarketTicker } from "@/lib/markets/service";
 import { getSymbol } from "@/lib/markets/registry";
-import { getMetaApiMarketContext } from "@/lib/markets/user-account";
+import { getSession } from "@/lib/auth/session";
+import { getBridgeAccount, getBridgeMarket } from "@/lib/mt5BridgeServer";
 
 export async function GET(request: Request) {
   // TODO: add per-IP rate limiting when the application rate limiter is available.
@@ -18,11 +19,20 @@ export async function GET(request: Request) {
 
   try {
     const symbol = getSymbol(symbolId);
-    const context =
-      symbol.provider === "metaapi"
-        ? await getMetaApiMarketContext()
-        : undefined;
-    const ticker = await fetchMarketTicker(symbolId, context);
+    if (symbol.provider === "metaapi") {
+      const unavailable = () => NextResponse.json({error:"Native broker quote unavailable",code:"MARKET_UNAVAILABLE"},{status:503,headers:{"Cache-Control":"no-store"}});
+      const session = await getSession();
+      const owner = process.env.ZT_OWNER_USER_ID?.trim();
+      if (!owner || owner !== process.env.MT5_OWNER_USER_ID?.trim() || session?.userId !== owner || session.provider !== "metatrader" || session.accountType !== "demo" || session.tradingMode !== "demo") return unavailable();
+      if (!isSymbolMarketOpen(symbol) || !(process.env.ZT_WORKER_SYMBOLS??"").split(",").map(s=>s.trim()).includes(symbolId)) return unavailable();
+      try {
+        const account = await getBridgeAccount();
+        if (account.accountType !== "demo" || account.login !== process.env.MT5_LOGIN?.trim() || ![account.login,"MT5-"+account.login].includes(session.loginid??"")) return unavailable();
+        const market = await getBridgeMarket(symbolId);
+        return NextResponse.json({symbol:symbolId,lastPrice:market.bid,bid:market.bid,ask:market.ask,timestamp:market.observedAt,marketOpen:true},{headers:{"Cache-Control":"no-store"}});
+      } catch { return unavailable(); }
+    }
+    const ticker = await fetchMarketTicker(symbolId);
     return NextResponse.json(
       {
         ...ticker,
