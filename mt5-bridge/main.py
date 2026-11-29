@@ -32,12 +32,15 @@ def authenticate(
     ):
         raise HTTPException(401, "Unauthorized")
 
+_BROKER_CONTEXT = threading.local()
+
 @contextmanager
 def broker(*, allow_real=False):
     with LOCK:
-        if not mt5.initialize():
+        depth = getattr(_BROKER_CONTEXT, "depth", 0)
+        if depth == 0 and not mt5.initialize():
             raise HTTPException(503, "MT5 unavailable")
-
+        _BROKER_CONTEXT.depth = depth + 1
         try:
             account = mt5.account_info()
 
@@ -62,7 +65,9 @@ def broker(*, allow_real=False):
 
             yield account
         finally:
-            mt5.shutdown()
+            _BROKER_CONTEXT.depth = depth
+            if depth == 0:
+                mt5.shutdown()
 
 @app.get("/health", dependencies=[Depends(authenticate)])
 def health():
