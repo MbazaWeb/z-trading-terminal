@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isSymbolMarketOpen } from "@/lib/markets/hours";
+import { useAuthStore } from "@/lib/authStore";
 import { toast } from "sonner";
 import {
   fetchCandles,
@@ -107,9 +108,26 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
   const [activeSymbolId, setActiveSymbolId] = useState(initialSymbolId);
   const [timeframe, setTimeframe] = useState<Timeframe>("15m");
 
+  const connected=useAuthStore(s=>s.isAuthenticated&&s.provider==="metatrader"&&s.accountType==="demo");
+  const [discovered,setDiscovered]=useState<SymbolInfo[]>([]);
+  useEffect(()=>{
+    if(!connected)return;
+    const ac=new AbortController();
+    fetch("/api/mt5/symbols",{signal:ac.signal,cache:"no-store"}).then(async r=>{
+      if(!r.ok)throw new Error("Broker discovery unavailable");
+      const d=await r.json() as {symbols:{symbol:string;description:string;tickSize:number}[]};
+      const rows=d.symbols.filter(s=>/^[A-Za-z0-9._-]{1,32}$/.test(s.symbol)).map((s):SymbolInfo=>{
+        const known=PUBLIC_SYMBOLS.find(p=>p.id===s.symbol&&p.assetClass!=="crypto");
+        return {...known,id:"mt5:"+s.symbol,label:s.symbol,displayName:s.symbol,name:s.description,base:s.symbol,quote:"",baseCurrency:s.symbol,quoteCurrency:"",assetClass:known?.assetClass??"commodity",kind:known?.kind??"commodity",readOnly:true,tickSize:s.tickSize};
+      });
+      if(!ac.signal.aborted){setDiscovered(rows);const first=rows.find(s=>s.id==="mt5:XAUUSD")??rows[0];if(first)setActiveSymbolId(first.id);}
+    }).catch(()=>{if(!ac.signal.aborted)setDiscovered([]);});
+    return()=>ac.abort();
+  },[connected]);
+  const available=useMemo(()=>connected?[...discovered,...SYMBOLS]:SYMBOLS,[connected,discovered]);
   const activeSymbol = useMemo(
     () => {
-      const found = SYMBOLS.find((s) => s.id === activeSymbolId);
+      const found = available.find((s) => s.id === activeSymbolId);
       if (found) return found;
       const fallback = findSymbol(activeSymbolId);
       return {
@@ -126,7 +144,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         name: fallback.name,
       };
     },
-    [activeSymbolId],
+    [activeSymbolId,available],
   );
 
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -154,8 +172,8 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
       setLoading(true);
       try {
         const [c, t, ob, rt] = await Promise.all([
-          fetchCandles(activeSymbol.id, timeframe, 150),
-          isSymbolMarketOpen(activeSymbol) ? fetchTicker(activeSymbol.id).catch(()=>null) : Promise.resolve(null),
+          activeSymbol.id.startsWith("mt5:") ? fetch("/api/mt5/candles?"+new URLSearchParams({symbol:activeSymbol.id.slice(4),interval:timeframe.toLowerCase(),limit:"150"}),{cache:"no-store"}).then(async r=>{if(!r.ok)throw new Error("Broker history unavailable");return await r.json() as Candle[];}) : fetchCandles(activeSymbol.id, timeframe, 150),
+          !activeSymbol.id.startsWith("mt5:") && isSymbolMarketOpen(activeSymbol) ? fetchTicker(activeSymbol.id).catch(()=>null) : Promise.resolve(null),
           activeSymbol.assetClass === "crypto"
             ? fetchOrderBook(activeSymbol.id, 20)
             : Promise.resolve(EMPTY_ORDER_BOOK),
@@ -193,7 +211,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
   // Poll ticker every 5s — keeps the live price + 24h stats fresh.
   useEffect(() => {
     const id = setInterval(async () => {
-      if(!isSymbolMarketOpen(activeSymbol)) return;
+      if(activeSymbol.id.startsWith("mt5:")||!isSymbolMarketOpen(activeSymbol)) return;
       try {
         const t = await fetchTicker(activeSymbol.id);
         setStats(t);
@@ -261,7 +279,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
   const setTimeframeSafe = useCallback((tf: Timeframe) => setTimeframe(tf), []);
 
   return {
-    symbols: SYMBOLS,
+    symbols: available,
     activeSymbol,
     timeframe,
     candles,
