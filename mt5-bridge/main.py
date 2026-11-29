@@ -702,7 +702,7 @@ def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: s
     return close_position(positionTicket, expectedVolume, expectedIdentifier, automatic=False)
 
 
-def close_position(positionTicket: str, expectedVolume: float, expectedIdentifier: str, automatic: bool):
+def close_position(positionTicket: str, expectedVolume: float, expectedIdentifier: str, automatic: bool, authorization_id=None):
     import math
     import time
     if os.getenv("MT5_AUTO_EXIT_ENABLED" if automatic else "MT5_MANUAL_CLOSE_ENABLED") != "true":
@@ -739,11 +739,17 @@ def close_position(positionTicket: str, expectedVolume: float, expectedIdentifie
         latest = mt5.positions_get(ticket=p.ticket)
         if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
             raise HTTPException(409, "Position or quote changed")
+        if automatic:
+            verify_auto_exit(authorization_id, account, p)
         request["comment"] = "ztc" + secrets.token_hex(10)
-        journal, mutation = reserve_position_mutation(account, p, "close", {**request, "exitSource":"automatic" if automatic else "manual"})
+        journal, mutation = reserve_position_mutation(account, p, "close", {**request, "exitSource":"automatic" if automatic else "manual", **({"exitAuthorizationId":str(authorization_id)} if automatic else {})})
         if not 0 <= time.time()-tick.time <= 5:
             return {"status":"unknown","positionTicket":positionTicket}
         try:
+            if automatic:
+                verify_auto_exit(authorization_id, account, p)
+                if not 0 <= time.time()-tick.time <= 5:
+                    return {"status":"unknown","positionTicket":positionTicket}
             result = mt5.order_send(request)
             if result is None or result.retcode != mt5.TRADE_RETCODE_DONE or not result.deal:
                 return {"status":"unknown","positionTicket":positionTicket}
@@ -963,3 +969,22 @@ def auto_protect_demo(positionTicket: str, expectedIdentifier: str):
         if sign*(sl-p["stopLoss"])<step*0.999999 or sign*(sl-be)<-step*1e-8:
             return {"status":"hold","reason":"No valid tighter stop"}
         return modify_protection(positionTicket,expectedIdentifier,sl,p["takeProfit"],automatic=True)
+
+
+def verify_auto_exit(authorization_id, account, position):
+    from exit_authorization import verify_exit
+    if os.getenv("MT5_AUTO_EXIT_ENABLED")!="true":
+        raise HTTPException(403,"Automatic exit disabled")
+    try:
+        with authorization_connection(os.getenv("MT5_AUTHORIZATION_DATABASE_URL","").strip()) as conn:
+            verify_exit(conn,authorization_id,os.getenv("ZT_OWNER_USER_ID","").strip(),
+                str(account.login),account.server,str(position.identifier),str(position.ticket),position.symbol,position.volume)
+    except PermissionError:
+        raise HTTPException(403,"Exit authorization denied") from None
+    except Exception:
+        raise HTTPException(503,"Exit authorization unavailable") from None
+
+@app.post("/auto-close-demo", dependencies=[Depends(authenticate),Depends(authenticate_execution)])
+def auto_close_demo(authorizationId: UUID, positionTicket: str, expectedVolume: float, expectedIdentifier: str):
+    with LOCK:
+        return close_position(positionTicket,expectedVolume,expectedIdentifier,automatic=True,authorization_id=authorizationId)
