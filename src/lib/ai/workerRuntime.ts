@@ -36,7 +36,7 @@ export async function startWorker(signal: AbortSignal) {
   try {
     await runWorkerService({
       db, signal, symbols,
-      prepareAuthorization: async () => {
+      prepareAuthorization: async (fence) => {
         if (process.env.MT5_POSITION_RECOVERY_ENABLED === "true" || process.env.MT5_AUTO_PROTECTION_ENABLED === "true") {
           const recovery=await reconcilePositionMutations();
           const unresolved=recovery.results.filter(r=>r.status==="unresolved").length;
@@ -64,8 +64,8 @@ export async function startWorker(signal: AbortSignal) {
           unsafePositions:unsafe.map(p=>({ticket:p.ticket,symbol:p.symbol,protected:p.protected,quoteFresh:p.quoteFresh}))}));
         if(execution&&(!portfolio.risk||unsafe.length||remaining===null||remaining<=0))
           throw new Error("Portfolio risk unavailable or exhausted; new orders paused");
-        if(process.env.ZT_EXIT_ADVISORY_ENABLED==="true")await collectExitSignals(db,userId,loginid,signal);
         await warmBridgeAuthorization();
+        if(process.env.ZT_EXIT_ADVISORY_ENABLED==="true")await collectExitSignals(db,userId,loginid,fence.signal,fence);
       },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
       onStatus: async status => {
