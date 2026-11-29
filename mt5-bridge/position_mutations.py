@@ -20,7 +20,10 @@ def reserve(path, account, server, identifier, ticket, kind, payload):
           ON position_mutations(account,server,identifier) WHERE status='pending'""")
         db.commit()
         db.execute("BEGIN IMMEDIATE")
-        request_id = str(UUID(payload['exitAuthorizationId'])) if payload.get('exitAuthorizationId') else str(uuid4())
+        authorization_id = payload.get("exitAuthorizationId") or payload.get("protectionAuthorizationId")
+        if payload.get("exitAuthorizationId") and payload.get("protectionAuthorizationId"):
+            raise ValueError("Conflicting mutation authorizations")
+        request_id = str(UUID(authorization_id)) if authorization_id else str(uuid4())
         db.execute("""INSERT INTO position_mutations
           (id,account,server,identifier,ticket,kind,payload,status)
           VALUES (?,?,?,?,?,?,?,'pending')""",
