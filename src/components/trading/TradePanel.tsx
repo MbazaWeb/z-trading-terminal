@@ -99,6 +99,24 @@ interface BrokerTradeResponse {
   tp?: number | null;
 }
 
+interface NativeSetupResponse {
+  quote?: { bid: number; ask: number };
+  balance?: number;
+  currency?: string;
+  reason?: string;
+  error?: string;
+  plan?: {
+    allowed: boolean;
+    volume?: number;
+    stopLoss?: number;
+    takeProfit?: number;
+  };
+  advisors?: {
+    dayTrader: { action: string; reason: string };
+    kronos: { action: string; status: string };
+  };
+}
+
 type SubmissionStatus =
   | { kind: "idle" }
   | { kind: "submitting"; mode: TradingMode }
@@ -108,8 +126,10 @@ type SubmissionStatus =
   | { kind: "paper"; tradeId: string };
 
 export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProps) {
-  const [nativeSetup,setNativeSetup]=useState<{quote?:{bid:number;ask:number};balance?:number;currency?:string;reason?:string;error?:string;plan?:{allowed:boolean;volume?:number;stopLoss?:number;takeProfit?:number};advisors?:{dayTrader:{action:string;reason:string};kronos:{action:string;status:string}}}|null>(null);
-  const [nativeLoading,setNativeLoading]=useState(false);
+  const [nativeSetup, setNativeSetup] = useState<{
+    key: string;
+    data: NativeSetupResponse;
+  } | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [priceInput, setPriceInput] = useState(() =>
@@ -166,6 +186,11 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
 
   const isBuy = side === "buy";
   const sideColor = isBuy ? "var(--bull)" : "var(--bear)";
+  const nativeSetupKey = `${symbol.id}:${side}:${tradingMode}`;
+  const activeNativeSetup =
+    nativeSetup?.key === nativeSetupKey ? nativeSetup.data : null;
+  const nativeLoading =
+    setupOpen && tradingMode === "demo" && activeNativeSetup === null;
 
   function handlePercent(pct: number) {
     if (isReadOnlyMarket) return;
@@ -185,23 +210,39 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
     setAmountInput(amt.toFixed(4));
   }
 
-  useEffect(()=>{
-    if(!setupOpen || tradingMode!=="demo") return;
-    const controller=new AbortController();
-    setNativeSetup(null);
-    setNativeLoading(true);
-    const brokerSymbol=symbol.label==="XAU/USD"?"XAUUSD":symbol.id;
-    fetch("/api/mt5/prepare?"+new URLSearchParams({symbol:brokerSymbol,side}),{cache:"no-store",signal:controller.signal})
-      .then(r=>r.json()).then(data=>{if(!controller.signal.aborted)setNativeSetup(data);})
-      .catch(()=>{if(!controller.signal.aborted)setNativeSetup({error:"Broker preparation unavailable"});})
-      .finally(()=>{if(!controller.signal.aborted)setNativeLoading(false);});
-    return ()=>controller.abort();
-  },[setupOpen,tradingMode,symbol.id,symbol.label,side]);
+  useEffect(() => {
+    if (!setupOpen || tradingMode !== "demo") return;
+    const controller = new AbortController();
+    const brokerSymbol = symbol.label === "XAU/USD" ? "XAUUSD" : symbol.id;
+    fetch(
+      `/api/mt5/prepare?${new URLSearchParams({ symbol: brokerSymbol, side })}`,
+      { cache: "no-store", signal: controller.signal },
+    )
+      .then((response) => {
+        if (!response.ok) throw new Error("Broker preparation unavailable");
+        return response.json() as Promise<NativeSetupResponse>;
+      })
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setNativeSetup({ key: nativeSetupKey, data });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setNativeSetup({
+            key: nativeSetupKey,
+            data: { error: "Broker preparation unavailable" },
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [setupOpen, tradingMode, nativeSetupKey, symbol.id, symbol.label, side]);
 
   function openSetup(direction: "buy" | "sell") {
     if (isReadOnlyMarket) return;
     setSide(direction);
     setAnalysis(null);
+    setNativeSetup(null);
     setSetupOpen(true);
   }
 
@@ -696,22 +737,58 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
             <DialogTitle style={{color:sideColor}}>{side.toUpperCase()} {symbol.label} — Trade Setup</DialogTitle>
             <DialogDescription>Review trade details, strategy and risk before confirming.</DialogDescription>
           </DialogHeader>
-          {tradingMode==="demo" ? <div className="space-y-3">
+          {tradingMode === "demo" ? <div className="space-y-3">
             <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
               <h3 className="font-semibold">Native MT5 trade details</h3>
-              <p className="text-sm">{nativeLoading?"Retrieving broker data and running agents…":nativeSetup?.error??nativeSetup?.reason??"Waiting for broker"}</p>
-              <p>Entry quote: {nativeSetup?.quote ? (side==="buy"?nativeSetup.quote.ask:nativeSetup.quote.bid):"Unavailable"}</p>
-              <p>Balance: {nativeSetup?.balance??"Unavailable"} {nativeSetup?.currency??""}</p>
-              <p>Recommended lots: {nativeSetup?.plan?.allowed?nativeSetup.plan.volume:"Unavailable"}</p>
+              <p className="text-sm">
+                {nativeLoading
+                  ? "Retrieving broker data and running agents..."
+                  : activeNativeSetup?.error ??
+                    activeNativeSetup?.reason ??
+                    "Waiting for broker"}
+              </p>
+              <p>
+                Entry quote:{" "}
+                {activeNativeSetup?.quote
+                  ? side === "buy"
+                    ? activeNativeSetup.quote.ask
+                    : activeNativeSetup.quote.bid
+                  : "Unavailable"}
+              </p>
+              <p>
+                Balance: {activeNativeSetup?.balance ?? "Unavailable"}{" "}
+                {activeNativeSetup?.currency ?? ""}
+              </p>
+              <p>
+                Recommended lots:{" "}
+                {activeNativeSetup?.plan?.allowed
+                  ? activeNativeSetup.plan.volume
+                  : "Unavailable"}
+              </p>
             </div>
             <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
               <h3 className="font-semibold">Strategy & risk</h3>
-              <p>Kronos: {nativeSetup?.advisors?.kronos.status==="ready"?nativeSetup.advisors.kronos.action:"Unavailable"}</p>
-              <p>Day Trader: {nativeSetup?.advisors?.dayTrader.action??"Unavailable"}</p>
-              <p className="text-xs">{nativeSetup?.advisors?.dayTrader.reason}</p>
-              <p>Stop loss: {nativeSetup?.plan?.stopLoss??"Unavailable"}</p>
-              <p>Take profit: {nativeSetup?.plan?.takeProfit??"Unavailable"}</p>
-              <p>Risk plan: {nativeSetup?.plan?.allowed?"Calculated — execution not released":"Not approved"}</p>
+              <p>
+                Kronos:{" "}
+                {activeNativeSetup?.advisors?.kronos.status === "ready"
+                  ? activeNativeSetup.advisors.kronos.action
+                  : "Unavailable"}
+              </p>
+              <p>
+                Day Trader:{" "}
+                {activeNativeSetup?.advisors?.dayTrader.action ?? "Unavailable"}
+              </p>
+              <p className="text-xs">
+                {activeNativeSetup?.advisors?.dayTrader.reason}
+              </p>
+              <p>Stop loss: {activeNativeSetup?.plan?.stopLoss ?? "Unavailable"}</p>
+              <p>Take profit: {activeNativeSetup?.plan?.takeProfit ?? "Unavailable"}</p>
+              <p>
+                Risk plan:{" "}
+                {activeNativeSetup?.plan?.allowed
+                  ? "Calculated — execution not released"
+                  : "Not approved"}
+              </p>
             </div>
             <button type="button" disabled className="w-full rounded-md py-2 opacity-40" style={{backgroundColor:sideColor}}>Confirm {side.toUpperCase()} — execution pending</button>
           </div> : <div className="space-y-3">
