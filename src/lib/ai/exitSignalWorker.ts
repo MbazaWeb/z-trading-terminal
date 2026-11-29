@@ -1,12 +1,13 @@
 import "server-only";
 import type {PrismaClient} from "@prisma/client";
-import {getBridgeMarket,getPortfolioMonitor} from "@/lib/mt5BridgeServer";
+import {getBridgeMarket,getPortfolioMonitor,autoClosePosition} from "@/lib/mt5BridgeServer";
 import {nativeConsensus} from "@/lib/agents/nativeConsensus";
 import {scanAdvisors} from "@/lib/agents/scanAdvisors";
 import {advisoryConsensus} from "@/lib/agents/advisoryConsensus";
 import {evaluatePositionExit,type ExitSignal} from "@/lib/agents/positionExit";
+import {reserveExit,consumeExit} from "@/lib/execution/exitReservation";
 import {getAIControls} from "./controlStore";
-export async function collectExitSignals(db:PrismaClient,userId:string,accountId:string,signal:AbortSignal){
+export async function collectExitSignals(db:PrismaClient,userId:string,accountId:string,signal:AbortSignal,fence?:{instanceId:string;generation:string}){
  const portfolio=await getPortfolioMonitor();
  if(portfolio.login!==accountId)throw new Error("Exit account mismatch");
  const controls=await getAIControls(db,userId);
@@ -35,6 +36,21 @@ export async function collectExitSignals(db:PrismaClient,userId:string,accountId
  // Position direction must come from broker evidence, never inferred from votes.
  const decision=evaluatePositionExit({side:p.side,now:Date.now(),quoteAgeMs:Date.now()-fresh.observedAt,signals:rows.reverse().map(r=>({...r,candleTime:Number(r.candleTime)})),riskAvailable:!!portfolio.risk,remainingRisk:remaining,protected:p.protected});
  console.log(JSON.stringify({event:"exit-advisory",symbol:p.symbol,position:p.identifier,decision}));
+ if(decision.action==="EXIT_CANDIDATE"&&fence&&!signal.aborted&&process.env.MT5_AUTO_EXIT_ENABLED==="true"){
+ const id=await reserveExit(db,{userId,accountId,server:portfolio.server,positionId:p.identifier,ticket:p.ticket,symbol:p.symbol,volume:p.volume,side:p.side,instanceId:fence.instanceId,generation:BigInt(fence.generation),revision:BigInt(latest.revision),candleTime});
+ if(!id||signal.aborted||!await consumeExit(db,userId,id))continue;
+ try{
+ if(signal.aborted)throw new Error("Worker stopped");
+ const outcome=await autoClosePosition(id,p.ticket,p.identifier,p.volume);
+ if(outcome.status!=="confirmed")throw new Error("Exit outcome unknown");
+ const changed=await db.$executeRaw`UPDATE private.position_exit_authorizations SET status='confirmed',broker_deal_id=${outcome.dealId} WHERE id=${id}::uuid AND user_id=${userId}::uuid AND status='submitting'`;
+ if(changed!==1)throw new Error("Exit settlement persistence failed");
+ console.log(JSON.stringify({event:"exit-confirmed",id,dealId:outcome.dealId}));
+ }catch{
+ await db.$executeRaw`UPDATE private.position_exit_authorizations SET status='unknown' WHERE id=${id}::uuid AND user_id=${userId}::uuid AND status='submitting'`;
+ return;
+ }
+ }
  }catch{console.error(JSON.stringify({event:"exit-evidence-unavailable",symbol:p.symbol}));}
  }
 }
