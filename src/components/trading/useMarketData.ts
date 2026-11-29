@@ -183,12 +183,14 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         ]);
         if (cancelled) return;
         setCandles(c);
-        setStats(t ?? {...EMPTY_STATS,marketOpen:isSymbolMarketOpen(activeSymbol)});
+        if(!activeSymbol.id.startsWith("mt5:"))setStats(t ?? {...EMPTY_STATS,marketOpen:isSymbolMarketOpen(activeSymbol)});
         setOrderBook(ob);
         setTrades(rt);
-        setLivePrice(t?.lastPrice ?? 0);
-        prevPriceRef.current = t?.lastPrice ?? 0;
-        setLastPriceDirection("flat");
+        if(!activeSymbol.id.startsWith("mt5:")){
+          setLivePrice(t?.lastPrice ?? 0);
+          prevPriceRef.current = t?.lastPrice ?? 0;
+          setLastPriceDirection("flat");
+        }
         setError(null);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
