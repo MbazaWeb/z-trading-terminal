@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AIAccountStatus } from "./AIAccountStatus";
+import { PortfolioMonitor } from "./PortfolioMonitor";
 import { DecisionHistory } from "./DecisionHistory";
 import { NativeAdvisorPanel } from "./NativeAdvisorPanel";
 import { ServerAgentControls } from "./ServerAgentControls";
@@ -1534,6 +1535,7 @@ export const AgentsView = memo(function AgentsView() {
       <AIAccountStatus />
       <ServerAgentControls />
       <NativeAdvisorPanel />
+      <PortfolioMonitor />
       <DecisionHistory />
       {/* Consensus + signals + discussion */}
       <ConsensusPanel />
