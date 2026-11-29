@@ -4,10 +4,10 @@ import { marketDataErrorResponse } from "@/lib/markets/errors";
 import { fetchMarketCandles, normalizeInterval } from "@/lib/markets/service";
 import { getSymbol } from "@/lib/markets/registry";
 import { getSession } from "@/lib/auth/session";
-import { getBridgeAccount, getBridgeMarket } from "@/lib/mt5BridgeServer";
+import { getBridgeAccount, getBridgeCandles } from "@/lib/mt5BridgeServer";
 
 const MAX_LIMIT = 1000;
-const ALLOWED_INTERVALS = new Set(["1m", "5m", "15m", "1h", "4h", "1d", "1w"]);
+const ALLOWED_INTERVALS = new Set(["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"]);
 
 export async function GET(request: Request) {
   // TODO: add per-IP rate limiting when the application rate limiter is available.
@@ -44,13 +44,12 @@ export async function GET(request: Request) {
       const session=await getSession();
       const owner=process.env.ZT_OWNER_USER_ID?.trim();
       if(!owner || owner!==process.env.MT5_OWNER_USER_ID?.trim() || session?.userId!==owner || session.provider!=="metatrader" || session.accountType!=="demo" || session.tradingMode!=="demo") return unavailable("Native broker chart unavailable");
-      if(interval!=="1m") return unavailable("Native MT5 chart currently supports 1m only",422);
       if(!(process.env.ZT_WORKER_SYMBOLS??"").split(",").map(s=>s.trim()).includes(symbol)) return unavailable("Broker symbol not configured");
       try {
         const account=await getBridgeAccount();
         if(account.accountType!=="demo" || account.login!==process.env.MT5_LOGIN?.trim() || ![account.login,"MT5-"+account.login].includes(session.loginid??"")) return unavailable("Broker identity mismatch");
-        const market=await getBridgeMarket(symbol);
-        return NextResponse.json(market.candles.slice(-Math.min(limit,MAX_LIMIT)),{headers:{"Cache-Control":"private, no-store"}});
+        const candles=await getBridgeCandles(symbol,interval,Math.min(limit,MAX_LIMIT));
+        return NextResponse.json(candles,{headers:{"Cache-Control":"private, no-store"}});
       } catch {return unavailable("Fresh native broker candles unavailable");}
     }
     const context = undefined;
