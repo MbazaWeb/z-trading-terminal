@@ -27,7 +27,7 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo",
+  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string},
   chart?: {interval:string;limit:number}
@@ -50,7 +50,7 @@ export async function bridgeRequest<T>(
   }
 
   const target = new URL(path, url);
-  if (path === "/market" || path === "/risk-specs") {
+  if (path === "/tick" || path === "/market" || path === "/risk-specs") {
     if (!symbol || !/^[A-Za-z0-9._-]{1,32}$/.test(symbol)) throw new Error("Invalid symbol");
     target.searchParams.set("symbol", symbol);
   }
