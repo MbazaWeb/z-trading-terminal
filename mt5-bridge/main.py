@@ -715,6 +715,7 @@ def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: s
         latest = mt5.positions_get(ticket=p.ticket)
         if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
             raise HTTPException(409, "Position or quote changed")
+        journal, mutation = reserve_position_mutation(account, p, "close", request)
         try:
             result = mt5.order_send(request)
             if result is None or result.retcode != mt5.TRADE_RETCODE_DONE or not result.deal:
@@ -726,7 +727,9 @@ def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: s
             d=deals[0]
             if d.position_id!=p.identifier or d.entry!=mt5.DEAL_ENTRY_OUT or d.symbol!=p.symbol or abs(d.volume-p.volume)>1e-9 or d.type!=(mt5.DEAL_TYPE_SELL if sell else mt5.DEAL_TYPE_BUY):
                 return {"status":"unknown","positionTicket":positionTicket}
-            return {"status":"confirmed","positionTicket":positionTicket,"dealId":str(d.ticket)}
+            evidence={"status":"confirmed","positionTicket":positionTicket,"dealId":str(d.ticket)}
+            confirm_position_mutation(journal, mutation, evidence)
+            return evidence
         except Exception:
             return {"status":"unknown","positionTicket":positionTicket}
 
@@ -769,11 +772,32 @@ def protect_demo(positionTicket: str, expectedIdentifier: str, stopLoss: float, 
         latest=mt5.positions_get(ticket=p.ticket)
         if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].sl!=p.sl or latest[0].tp!=p.tp or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
             raise HTTPException(409, "Position changed; refresh")
+        journal, mutation = reserve_position_mutation(account, p, "protect", req)
         try:
             result=mt5.order_send(req)
             after=mt5.positions_get(ticket=p.ticket)
             if result is not None and result.retcode==mt5.TRADE_RETCODE_DONE and after is not None and len(after)==1 and after[0].identifier==p.identifier and abs(after[0].sl-stopLoss)<step/10 and abs(after[0].tp-takeProfit)<step/10:
-                return {"status":"confirmed","positionTicket":positionTicket,"stopLoss":after[0].sl,"takeProfit":after[0].tp}
+                evidence={"status":"confirmed","positionTicket":positionTicket,"stopLoss":after[0].sl,"takeProfit":after[0].tp}
+                confirm_position_mutation(journal, mutation, evidence)
+                return evidence
         except Exception:
             pass
         return {"status":"unknown","positionTicket":positionTicket}
+
+
+def reserve_position_mutation(account, position, kind, payload):
+    from position_mutations import reserve
+    import sqlite3
+    setting=os.getenv("MT5_REQUEST_LEDGER_PATH","")
+    if not setting:
+        raise HTTPException(503,"Durable mutation journal not configured")
+    try:
+        return setting,reserve(setting,str(account.login),account.server,str(position.identifier),str(position.ticket),kind,payload)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409,"Unresolved position mutation; reconcile before retrying") from None
+    except Exception:
+        raise HTTPException(503,"Durable mutation journal unavailable") from None
+
+def confirm_position_mutation(path, mutation, evidence):
+    from position_mutations import confirm
+    confirm(path,mutation,evidence)
