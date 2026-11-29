@@ -1,12 +1,9 @@
 BEGIN;
-
 -- manual-execution-authorization
-BEGIN;
+
 ALTER TABLE private.execution_reservations
  ADD COLUMN IF NOT EXISTS authorization_kind text NOT NULL DEFAULT 'worker'
  CHECK (authorization_kind IN ('worker','manual'));
-COMMIT;
-
 
 -- ai-decision-events
 CREATE TABLE IF NOT EXISTS private.ai_decision_events (
@@ -116,6 +113,4 @@ REVOKE ALL ON private.position_performance FROM PUBLIC,anon,authenticated,servic
 
 -- execution-evidence
 ALTER TABLE private.execution_reservations ADD COLUMN IF NOT EXISTS decision_evidence jsonb;
-
-
 COMMIT;
