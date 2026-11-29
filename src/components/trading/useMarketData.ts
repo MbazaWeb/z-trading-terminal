@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isSymbolMarketOpen } from "@/lib/markets/hours";
 import { toast } from "sonner";
 import {
   fetchCandles,
@@ -154,7 +155,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
       try {
         const [c, t, ob, rt] = await Promise.all([
           fetchCandles(activeSymbol.id, timeframe, 150),
-          fetchTicker(activeSymbol.id),
+          isSymbolMarketOpen(activeSymbol) ? fetchTicker(activeSymbol.id).catch(()=>null) : Promise.resolve(null),
           activeSymbol.assetClass === "crypto"
             ? fetchOrderBook(activeSymbol.id, 20)
             : Promise.resolve(EMPTY_ORDER_BOOK),
@@ -164,11 +165,11 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         ]);
         if (cancelled) return;
         setCandles(c);
-        setStats(t);
+        setStats(t ?? {...EMPTY_STATS,marketOpen:isSymbolMarketOpen(activeSymbol)});
         setOrderBook(ob);
         setTrades(rt);
-        setLivePrice(t.lastPrice);
-        prevPriceRef.current = t.lastPrice;
+        setLivePrice(t?.lastPrice ?? 0);
+        prevPriceRef.current = t?.lastPrice ?? 0;
         setLastPriceDirection("flat");
         setError(null);
       } catch (e) {
@@ -192,6 +193,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
   // Poll ticker every 5s — keeps the live price + 24h stats fresh.
   useEffect(() => {
     const id = setInterval(async () => {
+      if(!isSymbolMarketOpen(activeSymbol)) return;
       try {
         const t = await fetchTicker(activeSymbol.id);
         setStats(t);
@@ -201,6 +203,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
         );
         prevPriceRef.current = t.lastPrice;
         setLivePrice(t.lastPrice);
+        if(activeSymbol.assetClass !== "crypto") return;
         // Patch the last candle so the chart reflects the live price.
         setCandles((prev) => {
           if (prev.length === 0) return prev;
@@ -251,6 +254,7 @@ export function useMarketData(initialSymbolId = "BTCUSDT"): MarketState {
   }, [activeSymbol.id, activeSymbol.assetClass]);
 
   const selectSymbol = useCallback((id: string) => {
+    setCandles([]);setStats(EMPTY_STATS);setLivePrice(0);setOrderBook(EMPTY_ORDER_BOOK);setTrades([]);
     setActiveSymbolId(id);
   }, []);
 
