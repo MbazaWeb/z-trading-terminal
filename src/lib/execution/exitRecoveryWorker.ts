@@ -5,6 +5,12 @@ import {synchronizeExitSettlement} from "./exitSettlement";
 import {z} from "zod";
 export async function recoverExitSettlements(db:PrismaClient,userId:string,accountId:string,server:string,signal:AbortSignal){
  if(userId!==process.env.ZT_OWNER_USER_ID?.trim()||accountId!==process.env.MT5_LOGIN?.trim()||server!==process.env.MT5_SERVER?.trim()||process.env.REAL_TRADING_ENABLED!=="false")throw new Error("Recovery scope mismatch");
+ // A reserved authorization has not been consumed for transport.
+ // Atomic status predicate prevents retirement of a concurrently consumed row.
+ await db.$executeRaw`
+ UPDATE private.position_exit_authorizations SET status='rejected'
+ WHERE user_id=${userId}::uuid AND account_id=${accountId} AND broker_server=${server}
+ AND status='reserved' AND broker_deal_id IS NULL AND expires_at<=clock_timestamp()`;
  const rows=await db.$queryRaw<{id:string;status:string}[]>`
  SELECT r.id::text,r.status FROM private.position_exit_authorizations r
  LEFT JOIN private.exit_settlements s ON s.authorization_id=r.id
