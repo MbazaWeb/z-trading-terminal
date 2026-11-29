@@ -34,7 +34,8 @@ export async function GET(request: Request) {
       const plan=await nativeRiskPlan(evidence,side);
       if(!plan.allowed) return reply({...base,plan,reason:plan.reason});
       const checked=await checkBridgeOrder({symbol,side,volume:plan.volume,stopLoss:plan.stopLoss,takeProfit:plan.takeProfit});
-      return reply({...base,plan,checked,reason:"Preparation only; manual execution not released"});
+      const manualEnabled=process.env.MT5_MANUAL_EXECUTION_ENABLED==="true"&&process.env.MT5_DEMO_EXECUTION==="true"&&process.env.REAL_TRADING_ENABLED==="false";
+      return reply({...base,plan,checked,manualEnabled,reason:manualEnabled?"Review and confirm demo order":"Manual execution disabled"});
     } catch { return reply({...base,reason:"Broker risk evidence or configuration unavailable"}); }
   } catch { return reply({error:"Fresh broker market or analysis unavailable",executable:false},503); }
 }
