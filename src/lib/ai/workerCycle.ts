@@ -80,7 +80,7 @@ export async function runWorkerCycle(db: PrismaClient, session: SessionData, sym
           {userId:session.userId,provider:"metatrader",accountId},
           candidate.signalKey,candidate.order,authorize,
           {instanceId:ownership.instanceId,generation:ownership.generation,
-           controlsRevision:String(candidate.controlsRevision),order:candidate.order});
+           controlsRevision:String(candidate.controlsRevision),order:candidate.order,decisionEvidence:{version:1,strategy:"NATIVE_EXPANDED_CONSENSUS",candleTime:candidate.candleTime,server:process.env.MT5_SERVER,consensus:result.consensus,advisors,plan:result.plan,checked:result.checked}});
         results.push({symbol,status:outcome.status,
           reason:outcome.status === "confirmed" ? "Broker confirmed order" : "Order requires reconciliation",advisors});
         if (outcome.status === "unknown") return {status:"completed",results};
