@@ -37,7 +37,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const interval = normalizeInterval(intervalParam);
+    const interval = intervalParam.toLowerCase();
     const marketSymbol = getSymbol(symbol);
     if (marketSymbol.provider === "metaapi") {
       const unavailable = (error:string,status=503)=>NextResponse.json({error,code:"MARKET_UNAVAILABLE"},{status,headers:{"Cache-Control":"no-store"}});
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
     const context = undefined;
     const candles = await fetchMarketCandles(
       symbol,
-      interval,
+      normalizeInterval(interval),
       Math.min(limit, MAX_LIMIT),
       context,
     );
