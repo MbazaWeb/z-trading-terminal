@@ -52,3 +52,24 @@ def pending(path, account, server):
             ORDER BY created_at LIMIT 100""",(account,server)).fetchall()
         return [{"id":r[0],"identifier":r[1],"ticket":r[2],"kind":r[3],
                  "payload":json.loads(r[4]),"createdAt":r[5]} for r in rows]
+
+
+def confirmed_exit(path, account, server, authorization_id):
+    path=Path(path)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Existing journal required")
+    authorization_id=str(UUID(str(authorization_id)))
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        row=db.execute("""SELECT identifier,ticket,payload,evidence FROM position_mutations
+            WHERE id=? AND account=? AND server=? AND kind='close' AND status='confirmed'""",
+            (authorization_id,account,server)).fetchone()
+    if row is None:
+        return None
+    payload=json.loads(row[2])
+    evidence=json.loads(row[3])
+    if payload.get("exitAuthorizationId")!=authorization_id or payload.get("exitSource")!="automatic" or evidence.get("status")!="confirmed" or evidence.get("positionTicket")!=row[1]:
+        raise ValueError("Conflicting exit evidence")
+    deal=evidence.get("dealId")
+    if not isinstance(deal,str) or not deal.isascii() or not deal.isdecimal() or int(deal)<=0:
+        raise ValueError("Invalid deal evidence")
+    return {"authorizationId":authorization_id,"identifier":row[0],"ticket":row[1],"payload":payload,"dealId":deal}
