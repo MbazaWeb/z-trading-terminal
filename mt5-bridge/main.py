@@ -729,3 +729,51 @@ def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: s
             return {"status":"confirmed","positionTicket":positionTicket,"dealId":str(d.ticket)}
         except Exception:
             return {"status":"unknown","positionTicket":positionTicket}
+
+
+@app.post("/protect-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
+def protect_demo(positionTicket: str, expectedIdentifier: str, stopLoss: float, takeProfit: float):
+    import math
+    import time
+    if os.getenv("MT5_MANUAL_PROTECTION_ENABLED") != "true":
+        raise HTTPException(403, "Protection modification disabled")
+    if not all(v.isascii() and v.isdecimal() and 0 < int(v) < 2**64 for v in (positionTicket, expectedIdentifier)) or not all(math.isfinite(v) and v > 0 for v in (stopLoss,takeProfit)):
+        raise HTTPException(400, "Invalid protection request")
+    with broker() as account:
+        if not account.trade_allowed or not account.trade_expert:
+            raise HTTPException(403, "Broker trading unavailable")
+        rows=mt5.positions_get(ticket=int(positionTicket))
+        if rows is None or len(rows)!=1 or str(rows[0].identifier)!=expectedIdentifier:
+            raise HTTPException(409, "Position unavailable or changed")
+        p=rows[0]
+        spec=mt5.symbol_info(p.symbol)
+        tick=mt5.symbol_info_tick(p.symbol)
+        if spec is None or tick is None or not 0<=time.time()-tick.time<=5 or spec.trade_tick_size<=0:
+            raise HTTPException(409, "Fresh broker specifications unavailable")
+        step=spec.trade_tick_size
+        if any(abs(v/step-round(v/step))>1e-6 for v in (stopLoss,takeProfit)):
+            raise HTTPException(409, "Levels must align with broker tick size")
+        distance=max(spec.trade_stops_level,spec.trade_freeze_level)*spec.point
+        if p.type==mt5.POSITION_TYPE_BUY:
+            valid=stopLoss<tick.bid-distance and takeProfit>tick.bid+distance and p.sl>0 and stopLoss>=p.sl
+        elif p.type==mt5.POSITION_TYPE_SELL:
+            valid=stopLoss>tick.ask+distance and takeProfit<tick.ask-distance and p.sl>0 and stopLoss<=p.sl
+        else:
+            valid=False
+        if not valid:
+            raise HTTPException(409, "Levels invalid or stop loss would increase risk")
+        req={"action":mt5.TRADE_ACTION_SLTP,"position":p.ticket,"symbol":p.symbol,"sl":stopLoss,"tp":takeProfit}
+        check=mt5.order_check(req)
+        if check is None or check.retcode!=0:
+            raise HTTPException(409, "Broker protection preflight rejected")
+        latest=mt5.positions_get(ticket=p.ticket)
+        if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].sl!=p.sl or latest[0].tp!=p.tp or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
+            raise HTTPException(409, "Position changed; refresh")
+        try:
+            result=mt5.order_send(req)
+            after=mt5.positions_get(ticket=p.ticket)
+            if result is not None and result.retcode==mt5.TRADE_RETCODE_DONE and after is not None and len(after)==1 and after[0].identifier==p.identifier and abs(after[0].sl-stopLoss)<step/10 and abs(after[0].tp-takeProfit)<step/10:
+                return {"status":"confirmed","positionTicket":positionTicket,"stopLoss":after[0].sl,"takeProfit":after[0].tp}
+        except Exception:
+            pass
+        return {"status":"unknown","positionTicket":positionTicket}
