@@ -111,21 +111,21 @@ export function CandlestickChart({
   useEffect(()=>{setAnchor(null);setHover(null);},[symbol.id,timeframe]);
   useEffect(()=>{
     if(!enabled||!analyzerEnabled||timeframe!=="1m"||!lastTime)return;
-    if(!isMarketOpen(symbol.assetClass)){setAnalysis(null);setMessage("Market closed — live analysis resumes when market opens");return;}
+    if(!symbol.id.startsWith("mt5:")&&!isMarketOpen(symbol.assetClass)){setAnalysis(null);setMessage("Market closed — live analysis resumes when market opens");return;}
     const controller=new AbortController();let timer:ReturnType<typeof setTimeout>;
     async function run(){
       try{
-        const r=await fetch("/api/mt5/prepare?"+new URLSearchParams({symbol:symbol.id,side:direction}),{signal:controller.signal,cache:"no-store"});
+        const r=await fetch("/api/mt5/prepare?"+new URLSearchParams({symbol:symbol.id.replace(/^mt5:/,""),side:direction}),{signal:controller.signal,cache:"no-store"});
         const d=await r.json();
         if(controller.signal.aborted)return;
-        if(!r.ok||d.symbol!==symbol.id||d.inputLastTimestamp!==lastTime||!d.advisors||!d.consensus){setAnalysis(null);setMessage(d.error??"Waiting for matching broker candle");}
+        if(!r.ok||d.symbol!==symbol.id.replace(/^mt5:/,"")||d.inputLastTimestamp!==lastTime||!d.advisors||!d.consensus){setAnalysis(null);setMessage(d.error??"Waiting for matching broker candle");}
         else{setAnalysis(d);setMessage("Advisory only");}
       }catch{if(!controller.signal.aborted){setAnalysis(null);setMessage("Analysis unavailable");}}
       finally{if(!controller.signal.aborted)timer=setTimeout(run,45000);}
     }
     void run();return()=>{controller.abort();clearTimeout(timer);};
   },[enabled,analyzerEnabled,timeframe,symbol.id,direction,lastTime,symbol.assetClass]);
-  const active=anchor===null&&enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
+  const active=anchor===null&&enabled&&analyzerEnabled&&timeframe==="1m"&&analysis?.symbol===symbol.id.replace(/^mt5:/,"")&&analysis.side===direction&&analysis.inputLastTimestamp===lastTime?analysis:null;
   const forecast=useMemo(()=>active?.advisors.kronos.status==="ready"?active.advisors.kronos.forecast??[]:[],[active]);
   const levels=useMemo(()=>active?[{label:"Support",price:active.advisors.dayTrader.metrics.support,color:"#9ca3af"},{label:"Resistance",price:active.advisors.dayTrader.metrics.resistance,color:"#f0b90b"},...(active.plan?.allowed?[{label:"Entry",price:active.plan.entry,color:"#60a5fa"},{label:"SL",price:active.plan.stopLoss,color:"#ea3943"},{label:"TP",price:active.plan.takeProfit,color:"#16c784"}]:[])].filter(l=>Number.isFinite(l.price)&&l.price>0):[],[active]);
   const { ref, width, height } = useElementSize<HTMLDivElement>();
@@ -401,7 +401,7 @@ export function CandlestickChart({
 
       {<div className="flex flex-wrap items-center gap-3 border-b border-[var(--panel-border)] p-2 text-xs">
         <button type="button" className="rounded border px-3 py-1" onClick={()=>{setEnabled(v=>!v);setAnalysis(null);setMessage("Waiting for analysis");}}>{enabled?"Hide AI Analyzer":"AI Chart Analyzer"}</button>
-        {enabled&&<><select value={direction} onChange={e=>setDirection(e.target.value==="sell"?"sell":"buy")} className="bg-[#11161f]"><option value="buy">BUY setup</option><option value="sell">SELL setup</option></select><span>{!analyzerEnabled?"Select native MT5 XAUUSD or another supported broker instrument; broker analysis requires an authenticated account":timeframe!=="1m"?"Select M1 for analysis":active?"Advisory only":message}</span>{active&&<><span>Kronos: {active.advisors.kronos.action}</span><span>Day Trader: {active.advisors.dayTrader.action}</span><strong>Consensus: {active.consensus.action}</strong></>}</>}
+        {enabled&&<><select value={direction} onChange={e=>setDirection(e.target.value==="sell"?"sell":"buy")} className="bg-[#11161f]"><option value="buy">BUY setup</option><option value="sell">SELL setup</option></select><span>{!analyzerEnabled?"Select a native MT5 broker instrument; broker analysis requires an authenticated account":timeframe!=="1m"?"Select M1 for analysis":active?"Advisory only":message}</span>{active&&<><span>Kronos: {active.advisors.kronos.action}</span><span>Day Trader: {active.advisors.dayTrader.action}</span><strong>Consensus: {active.consensus.action}</strong></>}</>}
       </div>}
       {/* Chart canvas - flexes to fill available height */}
       <div
