@@ -1011,3 +1011,34 @@ def exit_settlement(authorizationId: UUID):
         return {"status":"confirmed","authorizationId":str(authorizationId),"login":str(account.login),"server":account.server,
                 "positionId":row["identifier"],"positionTicket":row["ticket"],"symbol":d.symbol,"volume":d.volume,
                 "dealId":str(d.ticket),"closingDealNet":net,"currency":account.currency,"settledAt":int(d.time_msc)}
+
+
+@app.get("/position-settlement", dependencies=[Depends(authenticate),Depends(authenticate_recovery)])
+def position_settlement(positionId: str):
+    if not positionId.isascii() or not positionId.isdecimal() or not 0<int(positionId)<2**64:
+        raise HTTPException(400,"Invalid position identity")
+    with broker() as account:
+        positions=mt5.positions_get()
+        deals=mt5.history_deals_get(position=int(positionId))
+        if positions is None or not deals or any(str(p.identifier)==positionId for p in positions):
+            return {"status":"unresolved","positionId":positionId}
+        ordered=sorted(deals,key=lambda d:(d.time_msc,d.ticket))
+        entries=[d for d in ordered if d.entry==mt5.DEAL_ENTRY_IN]
+        exits=[d for d in ordered if d.entry==mt5.DEAL_ENTRY_OUT]
+        if len(entries)!=1 or not exits or len(entries)+len(exits)!=len(ordered):
+            return {"status":"unresolved","positionId":positionId}
+        entry=entries[0]
+        if entry.type not in (mt5.DEAL_TYPE_BUY,mt5.DEAL_TYPE_SELL) or len({d.ticket for d in ordered})!=len(ordered) or any(str(d.position_id)!=positionId or d.symbol!=entry.symbol or d.ticket<=0 or not math.isfinite(d.volume) or d.volume<=0 for d in ordered):
+            return {"status":"unresolved","positionId":positionId}
+        opposite=mt5.DEAL_TYPE_SELL if entry.type==mt5.DEAL_TYPE_BUY else mt5.DEAL_TYPE_BUY
+        if any(d.type!=opposite or d.time_msc<entry.time_msc for d in exits) or not math.isclose(sum(d.volume for d in exits),entry.volume,rel_tol=0,abs_tol=1e-9):
+            return {"status":"unresolved","positionId":positionId}
+        amounts={k:math.fsum(float(getattr(d,k)) for d in ordered) for k in ("profit","commission","swap","fee")}
+        if not all(math.isfinite(v) for v in amounts.values()):
+            raise HTTPException(503,"Invalid settlement amounts")
+        return {"status":"confirmed","completePosition":True,"account":str(account.login),"server":account.server,
+                "positionId":positionId,"symbol":entry.symbol,"currency":account.currency,
+                "entryDealId":str(entry.ticket),"dealId":str(exits[-1].ticket),
+                "exitDealIds":[str(d.ticket) for d in exits],"netPnl":math.fsum(amounts.values()),
+                "amounts":amounts,"openedAt":int(entry.time_msc),"settledAt":int(exits[-1].time_msc),
+                "durationMs":int(exits[-1].time_msc-entry.time_msc),"brokerExitReason":int(exits[-1].reason)}
