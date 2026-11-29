@@ -37,6 +37,10 @@ export interface Trade {
 }
 
 export interface TickerStats {
+  bid?: number;
+  ask?: number;
+  observedAt?: number;
+  quoteFresh?: boolean;
   lastPrice: number;
   open24h: number;
   changeAbs: number;
