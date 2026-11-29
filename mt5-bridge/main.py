@@ -780,7 +780,12 @@ def protect_demo(positionTicket: str, expectedIdentifier: str, stopLoss: float, 
 def modify_protection(positionTicket: str, expectedIdentifier: str, stopLoss: float, takeProfit: float, automatic: bool):
     import math
     import time
-    if os.getenv("MT5_AUTO_PROTECTION_ENABLED" if automatic else "MT5_MANUAL_PROTECTION_ENABLED") != "true":
+    # Fail closed until automatic modifications have a durable worker authorization.
+    if automatic:
+        raise HTTPException(403, "Automatic protection requires verified worker authorization")
+    if os.getenv("REAL_TRADING_ENABLED") != "false":
+        raise HTTPException(403, "Demo-only protection required")
+    if os.getenv("MT5_MANUAL_PROTECTION_ENABLED") != "true":
         raise HTTPException(403, "Protection modification disabled")
     if not all(v.isascii() and v.isdecimal() and 0 < int(v) < 2**64 for v in (positionTicket, expectedIdentifier)) or not all(math.isfinite(v) and v > 0 for v in (stopLoss,takeProfit)):
         raise HTTPException(400, "Invalid protection request")
