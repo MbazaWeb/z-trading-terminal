@@ -186,6 +186,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
 
   const isBuy = side === "buy";
   const sideColor = isBuy ? "var(--bull)" : "var(--bear)";
+  const nativeEligible = isAuthenticated && tradingMode === "demo" && ["XAUUSD","EURUSD","GBPUSD","USDJPY"].includes(symbol.id);
   const nativeSetupKey = `${symbol.id}:${side}:${tradingMode}`;
   const activeNativeSetup =
     nativeSetup?.key === nativeSetupKey ? nativeSetup.data : null;
@@ -211,15 +212,15 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
   }
 
   useEffect(() => {
-    if (!setupOpen || tradingMode !== "demo") return;
+    if (!setupOpen || !nativeEligible) return;
     const controller = new AbortController();
-    const brokerSymbol = symbol.label === "XAU/USD" ? "XAUUSD" : symbol.id;
+    const brokerSymbol = symbol.id;
     fetch(
       `/api/mt5/prepare?${new URLSearchParams({ symbol: brokerSymbol, side })}`,
       { cache: "no-store", signal: controller.signal },
     )
       .then((response) => {
-        if (!response.ok) throw new Error("Broker preparation unavailable");
+        if (!response.ok) return response.json().then((d: NativeSetupResponse) => ({error:d.error ?? d.reason ?? `Broker preparation unavailable (${response.status})`}));
         return response.json() as Promise<NativeSetupResponse>;
       })
       .then((data) => {
@@ -236,10 +237,10 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
         }
       });
     return () => controller.abort();
-  }, [setupOpen, tradingMode, nativeSetupKey, symbol.id, symbol.label, side]);
+  }, [setupOpen, nativeEligible, nativeSetupKey, symbol.id, side]);
 
   function openSetup(direction: "buy" | "sell") {
-    if (isReadOnlyMarket) return;
+    if (isReadOnlyMarket && !nativeEligible) return;
     setSide(direction);
     setAnalysis(null);
     setNativeSetup(null);
@@ -737,7 +738,7 @@ export function TradePanel({ symbol, livePrice, candles, stats }: TradePanelProp
             <DialogTitle style={{color:sideColor}}>{side.toUpperCase()} {symbol.label} — Trade Setup</DialogTitle>
             <DialogDescription>Review trade details, strategy and risk before confirming.</DialogDescription>
           </DialogHeader>
-          {tradingMode === "demo" ? <div className="space-y-3">
+          {tradingMode === "demo" && !nativeEligible ? <div className="space-y-3"><p className="text-sm">This instrument is not enabled for native MT5 demo execution. Select XAU/USD (XAUUSD), EUR/USD, GBP/USD or USD/JPY from the market selector.</p><p className="text-sm">Connected balance: {accountInfo?.balance ?? "Unavailable"} {accountInfo?.currency ?? ""}</p><button type="button" onClick={()=>setSetupOpen(false)} className="w-full rounded border py-2">Return to market selection</button></div> : tradingMode === "demo" ? <div className="space-y-3">
             <div className="rounded-md border border-[var(--panel-border)] p-3 space-y-2">
               <h3 className="font-semibold">Native MT5 trade details</h3>
               <p className="text-sm">
