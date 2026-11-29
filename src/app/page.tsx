@@ -8,6 +8,7 @@ import { Sidebar, type ViewId } from "@/components/views/Sidebar";
 import { DashboardView } from "@/components/views/DashboardView";
 import { AgentsView } from "@/components/views/AgentsView";
 import { BotView } from "@/components/views/BotView";
+import PerformanceDashboard from "@/components/PerformanceDashboard";
 import { ReportsView } from "@/components/views/ReportsView";
 import { LoginView } from "@/components/views/LoginView";
 import { BrokerAccountsView } from "@/components/views/BrokerAccountsView";
@@ -274,7 +275,7 @@ export default function Page() {
             <div key={effectiveView} className="animate-view-enter">
               {effectiveView === "trading" && <TradingView market={market} />}
               {effectiveView === "dashboard" && <DashboardView />}
-              {effectiveView === "agents" && <AgentsView />}
+              {effectiveView === "agents" && <><AgentsView /><PerformanceDashboard /></>}
               {effectiveView === "bot" && <BotView />}
               {effectiveView === "reports" && <ReportsView />}
               {effectiveView === "brokers" && <BrokerAccountsView />}
