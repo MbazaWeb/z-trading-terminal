@@ -21,3 +21,20 @@ export async function collectPositionPerformance(db:PrismaClient,userId:string,a
  }
  }
 }
+
+export async function collectBrokerHistory(db:PrismaClient,userId:string,account:string,server:string,signal:AbortSignal){
+ if(userId!==process.env.ZT_OWNER_USER_ID?.trim()||account!==process.env.MT5_LOGIN?.trim()||server!==process.env.MT5_SERVER?.trim()||process.env.REAL_TRADING_ENABLED!=="false")throw new Error("History collection scope mismatch");
+ const list=z.object({login:z.literal(account),server:z.literal(server),positionIds:z.array(z.string().regex(/^[1-9][0-9]{0,19}$/)).max(5000),truncated:z.boolean(),lookbackDays:z.literal(30)}).parse(await bridgeRequest<unknown>("/closed-position-identities"));
+ const existing=await db.$queryRaw<{id:string}[]>`SELECT position_id AS id FROM private.position_performance WHERE user_id=${userId}::uuid AND account_id=${account} AND broker_server=${server} AND position_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(list.positionIds)}::jsonb))`;
+ const known=new Set(existing.map(r=>r.id));
+ const missing=[...new Set(list.positionIds)].filter(id=>!known.has(id));
+ // Rotate the bounded batch so unsupported positions do not permanently starve later records.
+ const offset=missing.length?Math.floor(Date.now()/45000)*20%missing.length:0;
+ for(const id of [...missing.slice(offset),...missing.slice(0,offset)].slice(0,20)){
+ if(signal.aborted)return;
+ const raw=await bridgeRequest<unknown>("/position-settlement",id);
+ const result=z.object({status:z.enum(["confirmed","unresolved"]),positionId:z.literal(id)}).parse(raw);
+ if(result.status==="confirmed")await persistPositionPerformance(db,userId,raw);
+ }
+ if(list.truncated)console.warn("Broker history discovery truncated");
+}
