@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore, useMemo, useState } from "react";
+import { useSyncExternalStore, useMemo, useState, useEffect } from "react";
 import {
   Activity,
   ChevronDown,
@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
+import { useAuthStore } from "@/lib/authStore";
 import { cn } from "@/lib/utils";
 import { formatMarketPrice } from "@/lib/format";
 import { isSymbolMarketOpen } from "@/lib/markets/hours";
@@ -86,6 +87,25 @@ export function Header({
   activeMarketOpen,
   onSelectSymbol,
 }: HeaderProps) {
+  const connected = useAuthStore(s=>s.isAuthenticated && s.provider==="metatrader" && s.accountType==="demo");
+  const [brokerSymbols,setBrokerSymbols]=useState<{symbol:string;description:string;configuredForAnalysis:boolean;tradeMode:number}[]>([]);
+  const [brokerStatus,setBrokerStatus]=useState("");
+  const [query,setQuery]=useState("");
+  useEffect(()=>{
+    if(!connected)return;
+    const controller=new AbortController();
+    async function load(){
+      setBrokerStatus("Loading broker instruments…");
+      try{
+        const r=await fetch("/api/mt5/symbols",{cache:"no-store",signal:controller.signal});
+        const d=await r.json();
+        if(!r.ok||!Array.isArray(d.symbols))throw new Error(d.error??"Broker instruments unavailable");
+        if(!controller.signal.aborted){setBrokerSymbols(d.symbols);setBrokerStatus("");}
+      }catch(e){if(!controller.signal.aborted){setBrokerSymbols([]);setBrokerStatus(e instanceof Error?e.message:"Broker instruments unavailable");}}
+    }
+    void load();
+    return()=>controller.abort();
+  },[connected]);
   const now = useWallClock();
   const marketNow = now ?? new Date(0);
   const [filter, setFilter] = useState<MarketFilter>("all");
@@ -204,6 +224,20 @@ export function Header({
             </DropdownMenuLabel>
             <DropdownMenuSeparator className="bg-[var(--panel-border)]" />
 
+            {connected&&<div className="border-b border-[var(--panel-border)] p-2">
+              <div className="text-xs font-semibold">MT5 broker instruments ({brokerSymbols.length})</div>
+              <input aria-label="Search broker instruments" placeholder="Search MT5 symbols" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.stopPropagation()} className="my-2 w-full rounded border bg-transparent px-2 py-1 text-xs"/>
+              {brokerStatus&&<p className="text-xs text-muted-foreground">{brokerStatus}</p>}
+              <div className="max-h-48 overflow-y-auto">
+                {brokerSymbols.filter(s=>(s.symbol+" "+s.description).toLowerCase().includes(query.toLowerCase())).map(s=>{
+                  const ready=s.configuredForAnalysis&&symbols.some(p=>p.id===s.symbol&&p.assetClass!=="crypto");
+                  return <DropdownMenuItem key={s.symbol} disabled={!ready} onSelect={()=>onSelectSymbol(s.symbol)} className="flex flex-col items-start text-xs">
+                    <span>{s.symbol} · {s.description}</span><span className="text-muted-foreground">{ready?"Chart available":"Discovered — chart integration pending"}{s.tradeMode===4?"":" · Restricted by broker"}</span>
+                  </DropdownMenuItem>;
+                })}
+              </div>
+              <div className="mt-2 text-xs text-muted-foreground">Public market catalogue below</div>
+            </div>}
             {/* Market status banner */}
             <div className="flex items-center justify-between gap-2 px-2 py-1.5">
               <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
