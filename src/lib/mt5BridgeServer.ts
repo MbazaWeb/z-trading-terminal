@@ -27,10 +27,11 @@ export interface BridgePosition {
 }
 
 export async function bridgeRequest<T>(
-  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations" | "/portfolio-monitor",
+  path: "/tick" | "/symbols" | "/candles" | "/recent-positions" | "/verified-account" | "/account" | "/positions" | "/health" | "/market" | "/risk-specs" | "/account-risk" | "/order-check" | "/submit-demo" | "/authorization/warmup" | "/reconcile-demo" | "/reconcile-position-mutations" | "/portfolio-monitor" | "/auto-protect-demo",
   symbol?: string,
   order?: {symbol:string;side:"buy"|"sell";volume:number;stopLoss:number;takeProfit:number;requestId?:string},
-  chart?: {interval:string;limit:number}
+  chart?: {interval:string;limit:number},
+  position?: {ticket:string;identifier:string}
 ): Promise<T> {
   const base = process.env.MT5_BRIDGE_URL?.trim();
   const key = process.env.MT5_BRIDGE_KEY?.trim();
@@ -65,12 +66,17 @@ export async function bridgeRequest<T>(
       throw new Error("Invalid recovery request");
     target.searchParams.set("requestId", symbol);
   }
-  const protectedRoute = path === "/submit-demo" || path === "/reconcile-demo" || path === "/reconcile-position-mutations";
+  if(path==="/auto-protect-demo"){
+    if(!position||![position.ticket,position.identifier].every(v=>/^[0-9]{1,20}$/.test(v)))throw new Error("Invalid position identity");
+    target.searchParams.set("positionTicket",position.ticket);
+    target.searchParams.set("expectedIdentifier",position.identifier);
+  }
+  const protectedRoute = path === "/auto-protect-demo" || path === "/submit-demo" || path === "/reconcile-demo" || path === "/reconcile-position-mutations";
   const executionKey = protectedRoute ? process.env.MT5_EXECUTION_KEY?.trim() : undefined;
   if (protectedRoute && (!executionKey || executionKey.length < 32 || executionKey === key))
     throw new Error("Independent execution credential required");
   const response = await fetch(target, {
-    method: (path === "/order-check" || path === "/submit-demo" || path === "/authorization/warmup" || path === "/reconcile-demo" || path === "/reconcile-position-mutations") ? "POST" : "GET",
+    method: (path === "/auto-protect-demo" || path === "/order-check" || path === "/submit-demo" || path === "/authorization/warmup" || path === "/reconcile-demo" || path === "/reconcile-position-mutations") ? "POST" : "GET",
     body: (path === "/order-check" || path === "/submit-demo") ? JSON.stringify(order) : undefined,
     headers: {
       "X-Bridge-Key": key,
@@ -250,4 +256,13 @@ export async function getPortfolioMonitor(){
  observedAt:z.number().int(),executable:z.literal(false)}).parse(await bridgeRequest<unknown>("/portfolio-monitor"));
  if(data.login!==process.env.MT5_LOGIN?.trim()||data.server!==process.env.MT5_SERVER?.trim()||data.observedAt>Date.now()||Date.now()-data.observedAt>10000)throw new Error("Invalid portfolio monitoring snapshot");
  return data;
+}
+
+export async function autoProtectPosition(ticket:string,identifier:string){
+ const {z}=await import("zod");
+ return z.discriminatedUnion("status",[
+ z.object({status:z.literal("hold"),reason:z.string()}),
+ z.object({status:z.literal("unknown"),positionTicket:z.literal(ticket)}),
+ z.object({status:z.literal("confirmed"),positionTicket:z.literal(ticket),stopLoss:z.number().finite().positive(),takeProfit:z.number().finite().positive()})
+ ]).parse(await bridgeRequest<unknown>("/auto-protect-demo",undefined,undefined,undefined,{ticket,identifier}));
 }
