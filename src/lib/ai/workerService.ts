@@ -16,7 +16,7 @@ export async function runWorkerService(options: {
   symbols: readonly string[];
   signal: AbortSignal;
   prepareAuthorization?: () => Promise<void>;
-  onStatus: (status: Awaited<ReturnType<typeof runWorkerCycle>>) => void;
+  onStatus: (status: Awaited<ReturnType<typeof runWorkerCycle>>) => void | Promise<void>;
   onError: (error: unknown) => void;
 }) {
   if (process.env.ZT_WORKER_ENABLED !== "true") throw new Error("Worker disabled");
@@ -63,7 +63,7 @@ export async function runWorkerService(options: {
         if (options.prepareAuthorization) await options.prepareAuthorization();
         if (abort.signal.aborted) return;
         const result = await runWorkerCycle(options.db, options.session, options.symbols, {instanceId:instance,generation:epoch,signal:abort.signal});
-        if (!abort.signal.aborted) options.onStatus(result);
+        if (!abort.signal.aborted) await options.onStatus(result);
       }
     });
   } finally {
