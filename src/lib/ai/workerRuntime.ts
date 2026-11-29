@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor } from "@/lib/mt5BridgeServer";
+import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor, autoProtectPosition } from "@/lib/mt5BridgeServer";
 import { publishAdvisorTelemetry } from "./advisorTelemetry";
 import { runWorkerService } from "./workerService";
 
@@ -36,13 +36,23 @@ export async function startWorker(signal: AbortSignal) {
     await runWorkerService({
       db, signal, symbols,
       prepareAuthorization: async () => {
-        if (process.env.MT5_POSITION_RECOVERY_ENABLED === "true") {
+        if (process.env.MT5_POSITION_RECOVERY_ENABLED === "true" || process.env.MT5_AUTO_PROTECTION_ENABLED === "true") {
           const recovery=await reconcilePositionMutations();
           const unresolved=recovery.results.filter(r=>r.status==="unresolved").length;
           console.log(JSON.stringify({event:"position-recovery",confirmed:recovery.results.length-unresolved,unresolved}));
           if(unresolved) throw new Error("Unresolved position mutations; new worker orders paused");
         }
         const portfolio=await getPortfolioMonitor();
+        if(process.env.MT5_AUTO_PROTECTION_ENABLED==="true"){
+          if(process.env.MT5_DEMO_EXECUTION!=="true")throw new Error("Automatic protection requires demo release");
+          for(const p of portfolio.positions){
+            if(signal.aborted)throw new Error("Worker stopping");
+            if(!p.protected||!p.quoteFresh||p.takeProfit<=0)continue;
+            const result=await autoProtectPosition(p.ticket,p.identifier);
+            console.log(JSON.stringify({event:"auto-protection",symbol:p.symbol,ticket:p.ticket,result}));
+            if(result.status==="unknown")throw new Error("Protection outcome requires reconciliation");
+          }
+        }
         const unsafe=portfolio.positions.filter(p=>!p.protected||!p.quoteFresh);
         const daily=Number(process.env.AI_DAILY_LOSS_LIMIT_ACCOUNT_CURRENCY);
         const remaining=portfolio.risk&&Number.isFinite(daily)&&daily>0
