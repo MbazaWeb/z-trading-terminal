@@ -204,6 +204,38 @@ def recent_positions():
                 "rows":rows[:100],"historyDays":30}
 
 
+
+@app.get("/candles", dependencies=[Depends(authenticate)])
+def historical_candles(symbol: str, interval: str = "1m", limit: int = 200):
+    import math
+    import re
+    import time
+    frames = {"1m": mt5.TIMEFRAME_M1, "5m": mt5.TIMEFRAME_M5,
+              "15m": mt5.TIMEFRAME_M15, "30m": mt5.TIMEFRAME_M30,
+              "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4,
+              "1d": mt5.TIMEFRAME_D1, "1w": mt5.TIMEFRAME_W1}
+    allowed = os.getenv("ZT_WORKER_SYMBOLS", "").split(",")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", symbol) or symbol not in [s.strip() for s in allowed] or interval not in frames or not 1 <= limit <= 1000:
+        raise HTTPException(400, "Unsupported chart request")
+    with broker():
+        if not mt5.symbol_select(symbol, True):
+            raise HTTPException(404, "Symbol unavailable")
+        rates = mt5.copy_rates_from_pos(symbol, frames[interval], 1, limit)
+        if rates is None or len(rates) == 0:
+            raise HTTPException(503, "Historical candles unavailable")
+        candles = []
+        for r in rates:
+            c = {"time": int(r["time"]) * 1000, "open": float(r["open"]),
+                 "high": float(r["high"]), "low": float(r["low"]),
+                 "close": float(r["close"]), "volume": int(r["tick_volume"])}
+            if not all(math.isfinite(c[k]) and c[k] > 0 for k in ("open","high","low","close")) or c["low"] > min(c["open"],c["close"]) or c["high"] < max(c["open"],c["close"]) or c["volume"] < 0 or not 0 < c["time"] <= time.time()*1000 or (candles and c["time"] <= candles[-1]["time"]):
+                raise HTTPException(503, "Invalid historical candles")
+            candles.append(c)
+        account = mt5.account_info()
+        return {"symbol":symbol,"interval":interval,"login":str(account.login),
+                "server":account.server,"candles":candles,"executable":False}
+
+
 @app.get("/market", dependencies=[Depends(authenticate)])
 def market(symbol: str):
     import time
