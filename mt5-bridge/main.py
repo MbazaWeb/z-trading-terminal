@@ -611,7 +611,7 @@ def authenticate_execution(x_execution_key: str = Header(default="")):
 @app.post("/submit-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
 def submit_demo_endpoint(order: SubmissionRequest):
     if (os.getenv("MT5_SUBMISSION_ENDPOINT_ENABLED") != "true"
-        or os.getenv("ZT_WORKER_EXECUTION_ENABLED") != "true"
+        or (os.getenv("ZT_WORKER_EXECUTION_ENABLED") != "true" and os.getenv("MT5_MANUAL_EXECUTION_ENABLED") != "true")
         or os.getenv("MT5_DEMO_EXECUTION") != "true"
         or os.getenv("REAL_TRADING_ENABLED") != "false"):
         raise HTTPException(403, "Submission endpoint disabled")
