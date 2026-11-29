@@ -42,6 +42,7 @@ export async function GET(request:Request){
  const amounts=e.data.amounts;
  losses.push({positionKey:r.id,evidence:{confirmed:true,completePosition:true,netPnl:Number(r.net),grossProfit:amounts.profit,commission:amounts.commission,swap:amounts.swap,fee:amounts.fee,exitReason:e.data.brokerExitReason===4?"STOP_LOSS":e.data.brokerExitReason===5?"TAKE_PROFIT":"OTHER",...(risk!==null?{initialRisk:risk}:{}),...(votes.length&&unique?{consensus:votes.filter(v=>v.action===side).length/votes.length,opposingVotes:votes.filter(v=>v.action!=="HOLD"&&v.action!==side).length}:{})}});
  }
- return reply({feedback:buildPerformanceFeedback({trades,agentOutcomes,losses}),sampleSize:trades.length,truncated:rows.length>1000,agentEvidenceAvailable:agentOutcomes.length>0,lossEvidenceAvailable:losses.length>0});
+ const feedback=buildPerformanceFeedback({trades,agentOutcomes,losses});
+ return reply({feedback,sampleSize:trades.length,truncated:rows.length>1000,agentEvidenceAvailable:agentOutcomes.length>0,lossEvidenceAvailable:losses.length>0});
  }catch{return reply({error:"Verified performance unavailable"},503);}
 }
