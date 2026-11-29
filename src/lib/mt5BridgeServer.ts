@@ -67,7 +67,8 @@ export async function bridgeRequest<T>(
     target.searchParams.set("requestId", symbol);
   }
   if(path==="/auto-protect-demo"){
-    if(!position||![position.ticket,position.identifier].every(v=>/^[0-9]{1,20}$/.test(v)))throw new Error("Invalid position identity");
+    if(!position||!position.authorizationId||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(position.authorizationId)||![position.ticket,position.identifier].every(v=>/^[0-9]{1,20}$/.test(v)))throw new Error("Invalid protection authorization");
+    target.searchParams.set("authorizationId",position.authorizationId);
     target.searchParams.set("positionTicket",position.ticket);
     target.searchParams.set("expectedIdentifier",position.identifier);
   }
@@ -273,13 +274,13 @@ export async function getPortfolioMonitor(){
  return data;
 }
 
-export async function autoProtectPosition(ticket:string,identifier:string){
+export async function autoProtectPosition(ticket:string,identifier:string,authorizationId:string){
  const {z}=await import("zod");
  return z.discriminatedUnion("status",[
  z.object({status:z.literal("hold"),reason:z.string()}),
  z.object({status:z.literal("unknown"),positionTicket:z.literal(ticket)}),
  z.object({status:z.literal("confirmed"),positionTicket:z.literal(ticket),stopLoss:z.number().finite().positive(),takeProfit:z.number().finite().positive()})
- ]).parse(await bridgeRequest<unknown>("/auto-protect-demo",undefined,undefined,undefined,{ticket,identifier}));
+ ]).parse(await bridgeRequest<unknown>("/auto-protect-demo",undefined,undefined,undefined,{ticket,identifier,authorizationId}));
 }
 
 export async function autoClosePosition(authorizationId:string,ticket:string,identifier:string,volume:number){
