@@ -214,12 +214,14 @@ def historical_candles(symbol: str, interval: str = "1m", limit: int = 200):
               "15m": mt5.TIMEFRAME_M15, "30m": mt5.TIMEFRAME_M30,
               "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4,
               "1d": mt5.TIMEFRAME_D1, "1w": mt5.TIMEFRAME_W1}
-    allowed = os.getenv("ZT_WORKER_SYMBOLS", "").split(",")
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", symbol) or symbol not in [s.strip() for s in allowed] or interval not in frames or not 1 <= limit <= 1000:
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", symbol) or interval not in frames or not 1 <= limit <= 1000:
         raise HTTPException(400, "Unsupported chart request")
     with broker():
         if not mt5.symbol_select(symbol, True):
             raise HTTPException(404, "Symbol unavailable")
+        info = mt5.symbol_info(symbol)
+        if info is None or info.trade_mode == mt5.SYMBOL_TRADE_MODE_DISABLED:
+            raise HTTPException(404, "Broker instrument unavailable")
         rates = mt5.copy_rates_from_pos(symbol, frames[interval], 1, limit)
         if rates is None or len(rates) == 0:
             raise HTTPException(503, "Historical candles unavailable")
