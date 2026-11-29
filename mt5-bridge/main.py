@@ -452,9 +452,28 @@ def submit_demo_order(order: SubmissionRequest):
                 raise HTTPException(409, "Quote changed")
             if mt5.positions_get() is None or mt5.orders_get() is None:
                 raise HTTPException(503, "Exposure unavailable")
-            # Pilot transport permits only an empty account.
-            if mt5.positions_get() or mt5.orders_get():
-                raise HTTPException(409, "Existing exposure requires reconciliation")
+            def verify_portfolio():
+                positions = mt5.positions_get()
+                orders = mt5.orders_get()
+                if positions is None or orders is None or orders:
+                    raise HTTPException(409, "Exposure requires reconciliation")
+                limit = int(os.getenv("MT5_MAX_OPEN_POSITIONS", "1"))
+                if not 1 <= limit <= 10 or len(positions) >= limit:
+                    raise HTTPException(409, "Concurrent position limit reached")
+                if positions and account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING:
+                    raise HTTPException(409, "Multiple positions require hedging account")
+                if any(p.symbol == order.symbol for p in positions):
+                    raise HTTPException(409, "Existing exposure in this market")
+                risk = account_risk()
+                costs_per_lot = float(os.getenv("AI_ESTIMATED_COSTS_PER_LOT", "0"))
+                daily_limit = float(os.getenv("AI_DAILY_LOSS_LIMIT_ACCOUNT_CURRENCY", "0"))
+                total = risk["openRisk"] + checked["estimatedStopLoss"] + costs_per_lot * (order.volume + sum(p.volume for p in positions))
+                budget = min(risk["equity"] * 0.02, daily_limit + min(0, risk["dailyRealizedPnl"]))
+                if not all(math.isfinite(v) for v in (total,budget,costs_per_lot)) or costs_per_lot <= 0 or total > budget:
+                    raise HTTPException(422, "Aggregate portfolio risk limit exceeded")
+                if checked["margin"] > risk["freeMargin"] * 0.8:
+                    raise HTTPException(422, "Insufficient portfolio margin")
+            verify_portfolio()
             request = {"action": mt5.TRADE_ACTION_DEAL, "symbol": order.symbol,
                        "volume": order.volume, "type": mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL,
                        "price": entry, "sl": order.stopLoss, "tp": order.takeProfit,
@@ -484,6 +503,7 @@ def submit_demo_order(order: SubmissionRequest):
             broker_id = None
             try:
                 verify_submission_authorization(order, str(account.login))
+                verify_portfolio()
                 if not 0 <= time.time()-tick.time <= 5:
                     raise HTTPException(409, "Quote expired during authorization")
                 result = mt5.order_send(request)
