@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { getBridgeAccount, warmBridgeAuthorization } from "@/lib/mt5BridgeServer";
+import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations } from "@/lib/mt5BridgeServer";
 import { publishAdvisorTelemetry } from "./advisorTelemetry";
 import { runWorkerService } from "./workerService";
 
@@ -12,7 +12,7 @@ export async function startWorker(signal: AbortSignal) {
   if (flags.some(value => value !== "true" && value !== "false"))
     throw new Error("Invalid execution flag");
   const execution = flags.every(value => value === "true");
-  if (!execution && flags.some(value => value === "true"))
+  if (!execution && flags[0] === "true")
     throw new Error("Inconsistent demo execution release flags");
   if (execution) {
     const bridgeKey = process.env.MT5_BRIDGE_KEY?.trim() ?? "";
@@ -35,7 +35,15 @@ export async function startWorker(signal: AbortSignal) {
   try {
     await runWorkerService({
       db, signal, symbols,
-      prepareAuthorization: async () => { await warmBridgeAuthorization(); },
+      prepareAuthorization: async () => {
+        if (process.env.MT5_POSITION_RECOVERY_ENABLED === "true") {
+          const recovery=await reconcilePositionMutations();
+          const unresolved=recovery.results.filter(r=>r.status==="unresolved").length;
+          console.log(JSON.stringify({event:"position-recovery",confirmed:recovery.results.length-unresolved,unresolved}));
+          if(unresolved) throw new Error("Unresolved position mutations; new worker orders paused");
+        }
+        await warmBridgeAuthorization();
+      },
       session: {userId,loginid,provider:"metatrader",accountType:"demo",tradingMode:"demo",issuedAt:new Date().toISOString()},
       onStatus: status => {
         console.log(JSON.stringify({event:"worker-cycle",status}));
