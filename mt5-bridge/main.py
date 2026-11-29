@@ -176,7 +176,7 @@ def recent_positions():
         if active is None or deals is None:
             raise HTTPException(503, "Trade history unavailable")
         active_ids = {p.identifier for p in active}
-        rows = [{"id": str(p.identifier), "symbol": p.symbol,
+        rows = [{"id": str(p.identifier), "positionTicket": str(p.ticket), "symbol": p.symbol,
                  "side": "buy" if p.type == 0 else "sell", "volume": p.volume,
                  "openedAt": p.time * 1000, "closedAt": None, "status": "open",
                  "pnl": p.profit + p.swap} for p in active]
