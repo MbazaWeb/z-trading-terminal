@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor, autoProtectPosition } from "@/lib/mt5BridgeServer";
+import { getBridgeAccount, warmBridgeAuthorization, reconcilePositionMutations, getPortfolioMonitor } from "@/lib/mt5BridgeServer";
 import { publishAdvisorTelemetry } from "./advisorTelemetry";
 import { collectPositionPerformance, collectBrokerHistory } from "@/lib/execution/performanceCollector";
 import { recoverExitSettlements } from "@/lib/execution/exitRecoveryWorker";
@@ -51,14 +51,7 @@ export async function startWorker(signal: AbortSignal) {
         if(process.env.ZT_PERFORMANCE_COLLECTION_ENABLED==="true")await collectBrokerHistory(db,userId,loginid,account.server,fence.signal);
         const portfolio=await getPortfolioMonitor();
         if(process.env.MT5_AUTO_PROTECTION_ENABLED==="true"){
-          if(process.env.MT5_DEMO_EXECUTION!=="true")throw new Error("Automatic protection requires demo release");
-          for(const p of portfolio.positions){
-            if(signal.aborted)throw new Error("Worker stopping");
-            if(!p.protected||!p.quoteFresh||p.takeProfit<=0)continue;
-            const result=await autoProtectPosition(p.ticket,p.identifier);
-            console.log(JSON.stringify({event:"auto-protection",symbol:p.symbol,ticket:p.ticket,result}));
-            if(result.status==="unknown")throw new Error("Protection outcome requires reconciliation");
-          }
+          throw new Error("Automatic protection worker authorization integration pending");
         }
         const unsafe=portfolio.positions.filter(p=>!p.protected||!p.quoteFresh);
         const daily=Number(process.env.AI_DAILY_LOSS_LIMIT_ACCOUNT_CURRENCY);
