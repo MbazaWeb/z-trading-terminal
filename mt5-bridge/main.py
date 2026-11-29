@@ -777,15 +777,14 @@ def protect_demo(positionTicket: str, expectedIdentifier: str, stopLoss: float, 
     return modify_protection(positionTicket, expectedIdentifier, stopLoss, takeProfit, automatic=False)
 
 
-def modify_protection(positionTicket: str, expectedIdentifier: str, stopLoss: float, takeProfit: float, automatic: bool):
+def modify_protection(positionTicket: str, expectedIdentifier: str, stopLoss: float, takeProfit: float, automatic: bool, authorization_id=None):
     import math
     import time
-    # Fail closed until automatic modifications have a durable worker authorization.
-    if automatic:
+    if automatic and (authorization_id is None or os.getenv("MT5_DEMO_EXECUTION")!="true"):
         raise HTTPException(403, "Automatic protection requires verified worker authorization")
     if os.getenv("REAL_TRADING_ENABLED") != "false":
         raise HTTPException(403, "Demo-only protection required")
-    if os.getenv("MT5_MANUAL_PROTECTION_ENABLED") != "true":
+    if os.getenv("MT5_AUTO_PROTECTION_ENABLED" if automatic else "MT5_MANUAL_PROTECTION_ENABLED") != "true":
         raise HTTPException(403, "Protection modification disabled")
     if not all(v.isascii() and v.isdecimal() and 0 < int(v) < 2**64 for v in (positionTicket, expectedIdentifier)) or not all(math.isfinite(v) and v > 0 for v in (stopLoss,takeProfit)):
         raise HTTPException(400, "Invalid protection request")
@@ -821,7 +820,13 @@ def modify_protection(positionTicket: str, expectedIdentifier: str, stopLoss: fl
         latest=mt5.positions_get(ticket=p.ticket)
         if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].sl!=p.sl or latest[0].tp!=p.tp or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
             raise HTTPException(409, "Position changed; refresh")
-        journal, mutation = reserve_position_mutation(account, p, "protect", req)
+        payload=dict(req)
+        if automatic:
+            verify_auto_protection(authorization_id,account,p,stopLoss,takeProfit)
+            payload["protectionAuthorizationId"]=str(authorization_id)
+        journal, mutation = reserve_position_mutation(account, p, "protect", payload)
+        if automatic:
+            verify_auto_protection(authorization_id,account,p,stopLoss,takeProfit)
         if not 0 <= time.time()-tick.time <= 5:
             return {"status":"unknown","positionTicket":positionTicket}
         try:
@@ -954,7 +959,7 @@ def position_protection_inputs():
 
 
 @app.post("/auto-protect-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
-def auto_protect_demo(positionTicket: str, expectedIdentifier: str):
+def auto_protect_demo(positionTicket: str, expectedIdentifier: str, authorizationId: UUID):
     if os.getenv("MT5_AUTO_PROTECTION_ENABLED")!="true":
         raise HTTPException(403,"Automatic protection disabled")
     with LOCK:
@@ -978,7 +983,7 @@ def auto_protect_demo(positionTicket: str, expectedIdentifier: str):
         sl=(math.floor(bounded/step) if sign==1 else math.ceil(bounded/step))*step
         if sign*(sl-p["stopLoss"])<step*0.999999 or sign*(sl-be)<-step*1e-8:
             return {"status":"hold","reason":"No valid tighter stop"}
-        return modify_protection(positionTicket,expectedIdentifier,sl,p["takeProfit"],automatic=True)
+        return modify_protection(positionTicket,expectedIdentifier,sl,p["takeProfit"],automatic=True,authorization_id=authorizationId)
 
 
 def verify_auto_exit(authorization_id, account, position):
@@ -1071,3 +1076,14 @@ def closed_position_identities():
                 closed[d.position_id]=max(closed.get(d.position_id,0),d.time_msc)
         ids=[str(k) for k in sorted(closed,key=lambda k:(closed[k],k))]
         return {"login":str(account.login),"server":account.server,"positionIds":ids[:5000],"truncated":len(ids)>5000,"lookbackDays":30}
+
+
+def verify_auto_protection(authorization_id, account, p, sl, tp):
+    from protection_authorization import verify_protection
+    try:
+        with authorization_connection(os.getenv("MT5_AUTHORIZATION_DATABASE_URL","").strip()) as conn:
+            verify_protection(conn,authorization_id,os.getenv("ZT_OWNER_USER_ID","").strip(),str(account.login),account.server,str(p.identifier),str(p.ticket),p.symbol,p.volume,"buy" if p.type==mt5.POSITION_TYPE_BUY else "sell",p.sl,sl,tp)
+    except PermissionError:
+        raise HTTPException(403,"Protection authorization denied") from None
+    except Exception:
+        raise HTTPException(503,"Protection authorization unavailable") from None
