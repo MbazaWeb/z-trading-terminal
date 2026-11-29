@@ -20,7 +20,7 @@ export async function scanAdvisors(market: NativeMarket) {
     const movement = forecast.expectedReturn*last;
     const threshold = Math.max(spread,day.metrics.atr*0.25);
     const action = movement>threshold?"BUY":movement< -threshold?"SELL":"HOLD";
-    return {dayTrader:day,kronos:{status:"ready" as const,action,expectedReturn:forecast.expectedReturn,inputLastTimestamp:forecast.inputLastTimestamp,advisoryOnly:true as const}};
+    return {dayTrader:day,kronos:{status:"ready" as const,action,forecast:forecast.forecast.map((c,i)=>({...c,time:forecast.inputLastTimestamp+(i+1)*60000})),expectedReturn:forecast.expectedReturn,inputLastTimestamp:forecast.inputLastTimestamp,advisoryOnly:true as const}};
   } catch {
     return {dayTrader:day,kronos:{status:"unavailable" as const,action:"HOLD" as const,reason:"Forecast evidence unavailable",advisoryOnly:true as const}};
   }
