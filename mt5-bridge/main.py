@@ -699,11 +699,15 @@ def reconcile_demo(requestId: UUID):
 
 @app.post("/close-demo", dependencies=[Depends(authenticate), Depends(authenticate_execution)])
 def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: str):
+    return close_position(positionTicket, expectedVolume, expectedIdentifier, automatic=False)
+
+
+def close_position(positionTicket: str, expectedVolume: float, expectedIdentifier: str, automatic: bool):
     import math
     import time
-    if os.getenv("MT5_MANUAL_CLOSE_ENABLED") != "true":
+    if os.getenv("MT5_AUTO_EXIT_ENABLED" if automatic else "MT5_MANUAL_CLOSE_ENABLED") != "true":
         raise HTTPException(403, "Manual closing disabled")
-    if not positionTicket.isascii() or not positionTicket.isdecimal() or not expectedIdentifier.isascii() or not expectedIdentifier.isdecimal() or not math.isfinite(expectedVolume) or expectedVolume <= 0:
+    if not all(v.isascii() and v.isdecimal() and 0 < int(v) < 2**64 for v in (positionTicket, expectedIdentifier)) or not math.isfinite(expectedVolume) or expectedVolume <= 0:
         raise HTTPException(400, "Invalid position confirmation")
     with broker() as account:
         if not account.trade_allowed or not account.trade_expert:
@@ -736,7 +740,7 @@ def close_demo(positionTicket: str, expectedVolume: float, expectedIdentifier: s
         if latest is None or len(latest)!=1 or latest[0].identifier!=p.identifier or latest[0].volume!=p.volume or latest[0].type!=p.type or time.time()-tick.time>5:
             raise HTTPException(409, "Position or quote changed")
         request["comment"] = "ztc" + secrets.token_hex(10)
-        journal, mutation = reserve_position_mutation(account, p, "close", request)
+        journal, mutation = reserve_position_mutation(account, p, "close", {**request, "exitSource":"automatic" if automatic else "manual"})
         if not 0 <= time.time()-tick.time <= 5:
             return {"status":"unknown","positionTicket":positionTicket}
         try:
