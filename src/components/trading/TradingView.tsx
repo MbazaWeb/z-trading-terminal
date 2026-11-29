@@ -54,6 +54,13 @@ export function TradingView({ market, viewOnly }: TradingViewProps) {
           direction={market.lastPriceDirection}
         />
 
+        {market.activeSymbol.id.startsWith("mt5:")&&<div className="mt-2 flex flex-wrap gap-4 rounded border border-[var(--panel-border)] p-2 text-xs">
+          <span>MT5 · {market.activeSymbol.label}</span>
+          <span>Bid: {market.stats.bid??"Unavailable"}</span>
+          <span>Ask: {market.stats.ask??"Unavailable"}</span>
+          <span>{market.stats.quoteFresh===true?"Fresh quote":market.stats.observedAt?"Stale quote — not executable":"Quote unavailable"}</span>
+          {market.stats.observedAt&&<span>{new Date(market.stats.observedAt).toLocaleString()}</span>}
+        </div>}
         <div className="mt-2 grid items-start grid-cols-1 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
             <CandlestickChart
